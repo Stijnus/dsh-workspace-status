@@ -140,6 +140,17 @@
           "engines": {
             "dsh": ">=0.2.1-rc.2 <0.3.0-0"
           }
+        },
+        {
+          "version": "0.3.7",
+          "publishTimestamp": 1796475847,
+          "source": {
+            "type": "npm",
+            "registry": "https://registry.npmjs.org/"
+          },
+          "engines": {
+            "dsh": ">=0.2.1-rc.2 <0.3.0-0"
+          }
         }
       ]
     }
