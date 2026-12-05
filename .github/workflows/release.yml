@@ -85,3 +85,17 @@ jobs:
           done
           echo "::error::Published version did not become visible within 10 minutes"
           exit 1
+
+      - name: Purge the jsDelivr copies of the market indexes
+        # jsDelivr caches branch URLs, so both indexes can lag a fresh publish.
+        # Raw GitHub has no purge API, and this only changes what a client sees
+        # once it reads an index over jsDelivr. A purge failure must never fail
+        # a release: the index still arrives when its cache TTL expires.
+        continue-on-error: true
+        run: |
+          for target in \
+            "https://purge.jsdelivr.net/gh/${{ github.repository }}@main/market-index.json" \
+            "https://purge.jsdelivr.net/gh/${{ github.repository_owner }}/dsh-composer-predictions@main/market-index.json"; do
+            echo "purging ${target}"
+            curl -fsS --max-time 30 "${target}" || echo "::warning::purge failed for ${target}"
+          done

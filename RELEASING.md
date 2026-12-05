@@ -37,7 +37,11 @@ carries a SLSA provenance attestation (`https://slsa.dev/provenance/v1`).
 3. Commit, then tag and push: `git tag v<version> && git push origin v<version>`.
 4. Wait for the release workflow to verify the published version.
 5. Update `market-index.json` with the published version and its registry
-   `publishTimestamp`, then push it.
+   `publishTimestamp`, then push it. A push that touches the index runs
+   `purge-market-index` in `dsh-composer-predictions`, which clears the jsDelivr
+   copy; the release workflow purges both index URLs as a backstop. Raw GitHub
+   has no purge API, so a client that reads the index over `raw.githubusercontent.com`
+   still waits out its five-minute cache.
 6. Create the GitHub release for the tag:
    `gh release create v<version> --title "<version> — <summary>" --notes-file <file>`.
 7. Install the registry build over the dev copy when done:
