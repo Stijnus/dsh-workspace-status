@@ -72,8 +72,9 @@ Rules for a shared checkout:
 |---|---|---|
 | 0.3.5 | Pinned-section status bar, work-on-later parking, theme-token fix | `lead` session |
 | 0.3.6 | Fork marker: branch glyph, indent, parent tooltip (includes 0.3.5) | parallel session; publish and bookkeeping completed by `lead` |
+| 0.3.7 | Park from the sidebar without pinning | `lead` session |
 
-**Next free version: 0.3.7.** Claim it here before tagging.
+**Next free version: 0.3.8.** Claim it here before tagging.
 
 The checks above are enforced, not remembered: `.githooks/pre-push` refuses a
 pushed `v*` tag while the version already exists on npm or while `RELEASING.md`

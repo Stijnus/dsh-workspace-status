@@ -554,8 +554,9 @@ test('a parked conversation leaves its workspace group and joins the Later group
     s1: { id: 's1', displayTitle: 'One', updatedAt: PIN_NOW, running: false },
     s2: { id: 's2', displayTitle: 'Two', updatedAt: PIN_NOW, running: false },
   }
+  const later = { s1: { note: 'waiting for reboot', at: 5 } }
   const model = buildPinnedView(['s1', 's2'], items, sessions, new Map(), [], PIN_NOW)
-  const tree = PinnedSection({ model, sessions, statuses: new Map(), archived: [], openSession() {}, unpinSession() {} })
+  const tree = PinnedSection({ model, sessions, statuses: new Map(), archived: [], later, setLaterState() {}, openSession() {}, unpinSession() {} })
   const all = nodes(tree)
   const laterGroup = all.find((node) => node.props
     && String(node.props.className).includes('dsws-pinned-latergroup'))
@@ -582,8 +583,9 @@ test('a parked row exposes unpark, and nothing streams while parked', () => {
   const { buildPinnedView, PinnedSection } = module.__test
   const items = [workspace('w-api', 'api', ['s1'])]
   const sessions = { s1: { id: 's1', displayTitle: 'One', updatedAt: PIN_NOW, running: false } }
+  const later = { s1: { note: '', at: 5 } }
   const model = buildPinnedView(['s1'], items, sessions, new Map(), [], PIN_NOW)
-  const tree = PinnedSection({ model, sessions, statuses: new Map(), archived: [], openSession() {}, unpinSession() {} })
+  const tree = PinnedSection({ model, sessions, statuses: new Map(), archived: [], later, setLaterState() {}, openSession() {}, unpinSession() {} })
   const unpark = nodes(tree).find((node) => node.props
     && String(node.props.className).includes('dsws-pinned-bookmark')
     && node.props['data-on'] === 'true')
@@ -592,6 +594,64 @@ test('a parked row exposes unpark, and nothing streams while parked', () => {
     && String(node.props.className).includes('dsws-pinned-statusbar'))
   assert.ok(bar.children.some((segment) => segment.children.some((child) => typeof child === 'string'
     && child.includes('1 later'))), 'the bar counts the parked conversation')
+})
+
+test('the park toggle is injected into shipped rows and reflects its state', () => {
+  const { module } = loadClient()
+  const { syncParkActions } = module.__test
+  const toggled = []
+  const makeEl = (tag) => ({
+    tag,
+    attrs: {},
+    children: [],
+    listeners: {},
+    setAttribute(key, value) { this.attrs[key] = String(value) },
+    getAttribute(key) { return Object.prototype.hasOwnProperty.call(this.attrs, key) ? this.attrs[key] : null },
+    removeAttribute(key) { delete this.attrs[key] },
+    appendChild(child) { this.children.push(child) },
+    addEventListener(type, fn) { this.listeners[type] = fn },
+  })
+  const actions = makeEl('span')
+  const row = makeEl('div')
+  row.attrs['data-row-key'] = 'session:s1'
+  row.closest = () => null
+  row.querySelector = (selector) => {
+    if (selector === '[data-dsws-park]') {
+      return actions.children.find((child) => child.attrs['data-dsws-park'] !== undefined) ?? null
+    }
+    return selector.includes('_rowQuickActions') ? actions : null
+  }
+  const doc = { querySelectorAll: () => [row], createElement: makeEl }
+
+  syncParkActions(doc, {}, (id) => toggled.push(id))
+  const button = actions.children.find((child) => child.attrs['data-dsws-park'] !== undefined)
+  assert.ok(button, 'a park control is created inside the row actions')
+  assert.equal(button.attrs['data-session'], 's1')
+  assert.equal(button.attrs['data-on'], undefined, 'unparked rows carry no on-state')
+  assert.match(button.attrs.title, /later/i)
+
+  button.listeners.click({ preventDefault() {}, stopPropagation() {} })
+  assert.equal(toggled.join(','), 's1', 'clicking reports the session id')
+
+  syncParkActions(doc, { s1: { note: '', at: 1 } }, () => {})
+  assert.equal(button.attrs['data-on'], 'true', 'a parked row reflects the mark')
+  assert.equal(button.attrs['aria-pressed'], 'true')
+})
+
+test('a park mark alone mounts the section without any pins', () => {
+  const { registrations, module } = mountClient({
+    'dsh-workspace-status/later/v1': JSON.stringify({ s1: { note: '', at: 1 } }),
+  })
+  const tree = render(registrations[0].component, {
+    items: [workspace('w-api', 'api', ['s1'])],
+    pinned: [],
+    sessions: { s1: { id: 's1', displayTitle: 'One', updatedAt: PIN_NOW, running: false } },
+    statuses: {},
+  })
+  const section = nodes(tree).find((node) => node.type === module.__test.PinnedSection)
+  assert.ok(section, 'the section mounts for a park mark alone')
+  assert.equal(section.props.model.total, 0, 'nothing is pinned')
+  assert.equal(section.props.later.s1 === undefined, false, 'the mark reaches the section')
 })
 
 test('notification diff is silent on first sight and fires on waiting transitions', () => {

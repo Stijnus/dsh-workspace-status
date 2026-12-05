@@ -69,6 +69,9 @@ window.__ModuleLoader__.load({
     /** Attribute marking the portal container inserted above the browser. */
     const SECTION_ATTR = 'data-dsws-pinned'
 
+    /** Attribute marking the park toggle this plugin injects into a shipped row. */
+    const PARK_ATTR = 'data-dsws-park'
+
     /** Browser-local collapse memory for the pinned section. */
     const VIEW_STORE_KEY = 'dsh-workspace-status/pinned-view/v1'
 
@@ -885,6 +888,58 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Put the park toggle on every shipped session row.
+     *
+     * The shipped tree owns its rows, so the control is injected beside the
+     * other row actions and re-applied after the list commits. It is additive:
+     * a row keeps its own click behaviour, and the pinned section's own rows
+     * already carry a bookmark, so they are skipped.
+     * @param doc - document that owns the sidebar.
+     * @param later - current park marks.
+     * @param onToggle - receives the session id when the control is used.
+     */
+    function syncParkActions(doc, later, onToggle) {
+      if (doc === null || doc === undefined || typeof doc.querySelectorAll !== 'function') return
+      let rows
+      try {
+        rows = doc.querySelectorAll('[data-row-key^="session:"]')
+      } catch {
+        return
+      }
+      for (const row of rows) {
+        if (typeof row.closest === 'function' && row.closest(`[${SECTION_ATTR}]`) !== null) continue
+        const key = row.getAttribute('data-row-key') ?? ''
+        if (!key.startsWith('session:')) continue
+        const sessionId = key.slice('session:'.length)
+        if (sessionId === '') continue
+        const parked = hasLater(later, sessionId)
+        let button = row.querySelector(`[${PARK_ATTR}]`)
+        if (button === null) {
+          button = doc.createElement('button')
+          button.setAttribute(PARK_ATTR, '')
+          button.setAttribute('type', 'button')
+          button.className = 'dsws-park'
+          button.addEventListener('click', (event) => {
+            event.preventDefault()
+            event.stopPropagation()
+            const id = button.getAttribute('data-session') ?? ''
+            if (typeof onToggle === 'function') onToggle(id)
+          })
+          const actions = row.querySelector('[class*="_rowQuickActions"]')
+          ;(actions === null ? row : actions).appendChild(button)
+        }
+        button.setAttribute('data-session', sessionId)
+        button.setAttribute('title', parked ? message('later.unmark') : message('later.mark'))
+        button.setAttribute('aria-label', parked
+          ? message('later.unmarkAria', { title: message('later.mark') })
+          : message('later.markAria', { title: message('later.mark') }))
+        button.setAttribute('aria-pressed', String(parked))
+        if (parked) button.setAttribute('data-on', 'true')
+        else button.removeAttribute('data-on')
+      }
+    }
+
+    /**
      * Static stylesheet for the pinned section. Geometry mirrors the shipped
      * sidebar: 34px workspace rows, 32px session rows, the same radii, gaps and
      * theme tokens, and a muted section header above them.
@@ -1000,6 +1055,17 @@ window.__ModuleLoader__.load({
       'background:none;color:var(--dsw-alias-label-tertiary);cursor:pointer}',
       '.dsws-pinned-bookmark:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}',
       '.dsws-pinned-bookmark[data-on="true"]{color:var(--dsw-alias-label-secondary)}',
+      ':root{--dsws-park-icon:url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 24 24\' fill=\'none\' stroke=\'%23000\' stroke-width=\'2\' stroke-linejoin=\'round\'%3E%3Cpath d=\'M7 3.75h10A1.25 1.25 0 0 1 18.25 5v16.1a.4.4 0 0 1-.62.33L12 17.3l-5.63 4.13a.4.4 0 0 1-.62-.33V5A1.25 1.25 0 0 1 7 3.75Z\'/%3E%3C/svg%3E")}',
+      '.dsws-park{flex:none;display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;',
+      'margin:0 2px 0 0;padding:0;border:0;border-radius:var(--dsw-radius-sm);background:none;',
+      'color:var(--dsw-alias-label-tertiary);cursor:pointer;opacity:0;pointer-events:none}',
+      '[data-row-key^="session:"]:hover .dsws-park,[data-row-key^="session:"]:focus-within .dsws-park,',
+      '.dsws-park:focus-visible{opacity:.85;pointer-events:auto}',
+      '.dsws-park:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary);opacity:1}',
+      '.dsws-park[data-on="true"]{color:var(--dsw-alias-label-secondary);opacity:1;pointer-events:auto}',
+      '.dsws-park::before{content:"";flex:none;width:12px;height:12px;background-color:currentColor;',
+      '-webkit-mask:var(--dsws-park-icon) center / 12px 12px no-repeat;',
+      'mask:var(--dsws-park-icon) center / 12px 12px no-repeat}',
       '.dsws-pinned-note{flex:1;min-width:0;height:22px;box-sizing:border-box;padding:0 6px;',
       'border:0.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);',
       'background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px}',
@@ -1331,7 +1397,7 @@ window.__ModuleLoader__.load({
      * the Workspace feed, groups it per Workspace, and unpins through the
      * Workspace service so the official tree and this section update together.
      */
-    function PinnedSection({ model, sessions, statuses, archived, openSession, unpinSession }) {
+    function PinnedSection({ model, sessions, statuses, archived, later, setLaterState, openSession, unpinSession }) {
       const [view, setView] = React.useState(readViewState)
       const [pending, setPending] = React.useState(() => ({}))
       const [notifyPrefs, setNotifyPrefs] = React.useState(readNotificationPrefs)
@@ -1341,7 +1407,6 @@ window.__ModuleLoader__.load({
       const notifyStateRef = React.useRef(new Map())
       const [notices, setNotices] = React.useState([])
       const noticeTimers = React.useRef(new Map())
-      const [later, setLaterState] = React.useState(readLater)
       const [editingLater, setEditingLater] = React.useState(null)
 
       const dismissNotice = (id) => {
@@ -1912,6 +1977,48 @@ window.__ModuleLoader__.load({
 
       const branches = React.useMemo(() => branchRows(byId), [byId])
 
+      // The park marks live here rather than inside the section: a parked row
+      // must survive with no pins at all, and the section only mounts when the
+      // pinned view or the marks have something to show.
+      const [later, setLaterState] = React.useState(readLater)
+      const parkToggle = React.useRef(null)
+      parkToggle.current = (sessionId) => {
+        if (typeof sessionId !== 'string' || sessionId === '') return
+        setLaterState((previous) => (hasLater(previous, sessionId)
+          ? clearLater(previous, sessionId)
+          : setLater(previous, sessionId, '')))
+      }
+      const laterCount = Object.keys(later).length
+
+      // The shipped rows get the same toggle, injected beside their actions and
+      // re-applied whenever the list commits.
+      React.useEffect(() => {
+        if (typeof document === 'undefined') return undefined
+        const apply = () => {
+          syncParkActions(document, later, (id) => {
+            if (parkToggle.current !== null) parkToggle.current(id)
+          })
+        }
+        apply()
+        let observer
+        try {
+          const target = document.querySelector('[class*="_regionArea"]') ?? document.body
+          if (target !== null && target !== undefined && typeof MutationObserver === 'function') {
+            observer = new MutationObserver(apply)
+            observer.observe(target, { childList: true, subtree: true })
+          }
+        } catch {
+          observer = undefined
+        }
+        const raf = typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
+          ? window.requestAnimationFrame(apply)
+          : 0
+        return () => {
+          if (observer !== undefined) observer.disconnect()
+          if (raf !== 0) window.cancelAnimationFrame(raf)
+        }
+      }, [later])
+
       // The glyph and indent are CSS; the parent's name has to be written onto
       // the shipped row, once at render and once after the list commits.
       React.useEffect(() => {
@@ -1979,12 +2086,14 @@ window.__ModuleLoader__.load({
         key: 'anchor', ref: markerRef, className: 'dsws-anchor', 'aria-hidden': 'true',
       }))
 
-      if (pinnedModel.total > 0) {
+      if (pinnedModel.total > 0 || laterCount > 0) {
         const section = h(PinnedSection, {
           model: pinnedModel,
           sessions: byId,
           statuses,
           archived,
+          later,
+          setLaterState,
           openSession: typeof externalOpenSession === 'function' ? externalOpenSession : noop,
           unpinSession: typeof externalUnpinSession === 'function' ? externalUnpinSession : noopAsync,
         })
@@ -2082,6 +2191,7 @@ window.__ModuleLoader__.load({
         notificationEvents,
         notificationContent,
         buildLaterView,
+        syncParkActions,
         readLater,
         setLater,
         clearLater,

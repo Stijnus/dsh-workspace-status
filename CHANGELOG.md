@@ -6,6 +6,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.7] - 2026-12-05
+
+### Added
+
+- Park a conversation for later straight from the sidebar: every session row
+  reveals a bookmark control on hover, and using it parks or unparks that
+  conversation without pinning it first. The Pinned section now mounts for
+  parked conversations on their own, so a deferred row stays reachable even
+  when nothing is pinned.
+
 ## [0.3.6] - 2026-12-05
 
 ### Added
