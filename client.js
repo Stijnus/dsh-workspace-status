@@ -1018,6 +1018,20 @@ window.__ModuleLoader__.load({
         if (host.parentElement !== current.parentElement || host.nextElementSibling !== current) {
           current.parentElement.insertBefore(host, current)
         }
+        // DSH 0.2.2 lays the sidebar scroll area out as a grid with fixed rows,
+        // and the panel list (2/2) plus the workspaces region (4/2) claim their
+        // cells explicitly. A bare sibling is auto-placed into the 4px gutter
+        // and disappears, so claim the spacer row and let it size to content.
+        const area = current.parentElement
+        const laid = typeof window === 'undefined' ? undefined : window.getComputedStyle(area)
+        if (laid !== undefined && laid.display === 'grid') {
+          host.style.gridColumn = '2'
+          host.style.gridRow = '3'
+          const tracks = (laid.gridTemplateRows ?? '').split(' ').filter(Boolean)
+          if (tracks.length === 4 && parseFloat(tracks[2]) < 6) {
+            area.style.gridTemplateRows = `${tracks[0]} max-content max-content max-content`
+          }
+        }
         const collapsed = Array.from(current.parentElement.classList ?? [])
           .some((token) => token.endsWith('_collapsed'))
         if (host.getAttribute('data-rail') !== String(collapsed)) {
@@ -1471,10 +1485,22 @@ window.__ModuleLoader__.load({
       const markerRef = React.useRef(null)
       const [portalHost, setPortalHost] = React.useState(undefined)
       React.useEffect(() => {
-        const attached = attachPinnedHost(markerRef.current)
-        if (attached === null) return undefined
-        setPortalHost(attached.host)
-        return () => { attached.dispose() }
+        // The shell may commit the sidebar region after this slot's subtree, so
+        // keep looking for a few frames instead of giving up on the first pass.
+        let attached = attachPinnedHost(markerRef.current)
+        let frame = 0
+        let raf = 0
+        const retry = () => {
+          attached = attachPinnedHost(markerRef.current)
+          if (attached === null && ++frame < 120) raf = window.requestAnimationFrame(retry)
+          else if (attached !== null) setPortalHost(attached.host)
+        }
+        if (attached !== null) setPortalHost(attached.host)
+        else if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') raf = window.requestAnimationFrame(retry)
+        return () => {
+          if (raf !== 0) window.cancelAnimationFrame(raf)
+          if (attached !== null) attached.dispose()
+        }
       }, [])
 
 

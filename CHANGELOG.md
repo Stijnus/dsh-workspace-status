@@ -6,6 +6,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-05
+
+### Fixed
+
+- The pinned section is visible again on DeepSeek Harness 0.2.2. The sidebar
+  scroll area became a four-row CSS grid whose panel list and workspaces region
+  claim explicit cells (2/2 and 4/2), so the injected section was auto-placed
+  into the 4px gutter and rendered as an invisible sliver — pins looked like
+  they did nothing and no notification could ever be raised. The host now
+  claims the spacer row and widens it to its own height.
+
 ## [0.3.2] - 2026-10-28
 
 ### Changed
