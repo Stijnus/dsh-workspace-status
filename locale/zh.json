@@ -7,6 +7,7 @@
   "activity.waiting": "{n} 个等待你处理",
   "activity.running": "{n} 个运行中",
   "activity.done": "{n} 个刚刚完成",
+  "activity.later": "{n} 个稍后处理",
   "activity.unnamed": "未分组",
   "activity.more": "等 {n} 个",
   "activity.listSeparator": "、",
@@ -36,5 +37,13 @@
   "notify.waiting.title": "{title} 需要你",
   "notify.waiting.body": "{reason} · {workspace}",
   "notify.finished.title": "{title} 已完成",
-  "notify.finished.body": "已完成且尚未打开 · {workspace}"
+  "notify.finished.body": "已完成且尚未打开 · {workspace}",
+  "later.title": "稍后处理",
+  "later.mark": "标记为稍后处理",
+  "later.markAria": "将 {title} 标记为稍后处理",
+  "later.unmark": "取消稍后处理",
+  "later.unmarkAria": "取消 {title} 的稍后处理",
+  "later.note": "为什么稍后？例如：等待重启",
+  "later.groupAria": "已推迟到稍后处理的会话",
+  "later.noteFallback": "无备注"
 }

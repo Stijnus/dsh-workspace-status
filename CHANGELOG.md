@@ -6,6 +6,26 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.5] - 2026-12-05
+
+### Added
+
+- A status bar under the Pinned header: one line summarising how many pinned
+  conversations are waiting for you, running, or parked for later.
+- "Work on later": park a conversation from its row with an optional one-line
+  note, e.g. "waiting for reboot". Parked conversations leave their workspace
+  group, collect under a **Later** heading in queue order, show their note, and
+  can be unparked from that row.
+- A parked conversation raises no in-app notice, chime or system banner while
+  it stays parked, and unparking cannot replay the events it muted: the diff
+  still advances while the row is quiet.
+
+### Fixed
+
+- The pinned group count referenced an invalid theme token
+  (`--dsws-alias-label-tertiary`) and inherited its colour instead of the
+  tertiary label colour.
+
 ## [0.3.4] - 2026-12-05
 
 ### Added

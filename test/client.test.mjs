@@ -27,7 +27,7 @@ function makeReact() {
 }
 
 /** Load the classic-script envelope under a sandbox and hand back its module. */
-function loadClient() {
+function loadClient(seed = {}) {
   let definition
   const window = {
     __ModuleLoader__: {
@@ -36,7 +36,13 @@ function loadClient() {
       },
     },
   }
-  vm.runInNewContext(source, { window, document: undefined, navigator: undefined, console })
+  const store = new Map(Object.entries(seed))
+  const localStorage = {
+    getItem: (key) => (store.has(key) ? store.get(key) : null),
+    setItem: (key, value) => { store.set(key, String(value)) },
+    removeItem: (key) => { store.delete(key) },
+  }
+  vm.runInNewContext(source, { window, localStorage, document: undefined, navigator: undefined, console })
   assert.ok(definition, 'the client half registers through window.__ModuleLoader__.load')
   const react = makeReact()
   const module = definition.factory((name) => {
@@ -44,12 +50,12 @@ function loadClient() {
     if (name === 'react-dom') return { createPortal: (children) => children }
     throw new Error(`unexpected require: ${name}`)
   })
-  return { definition, module, react }
+  return { definition, module, react, store }
 }
 
 /** Load and apply the client half against a fake slots service. */
-function mountClient() {
-  const { definition, module, react } = loadClient()
+function mountClient(seed = {}) {
+  const { definition, module, react, store } = loadClient(seed)
   const registrations = []
   const ctx = {
     slots: {
@@ -63,7 +69,7 @@ function mountClient() {
     },
   }
   module.apply(ctx)
-  return { definition, module, react, registrations }
+  return { definition, module, react, registrations, store }
 }
 
 function workspace(workspaceId, title, sessionIds) {
@@ -471,6 +477,56 @@ test('an archived pinned session is neither shown nor hidden', () => {
   assert.ok(!css.includes('data-row-key="session:s1"'))
 })
 
+test('a parked conversation leaves its workspace group and joins the Later group', () => {
+  const { module } = mountClient({
+    'dsh-workspace-status/later/v1': JSON.stringify({ s1: { note: 'waiting for reboot', at: 5 } }),
+  })
+  const { buildPinnedView, PinnedSection } = module.__test
+  const items = [workspace('w-api', 'api', ['s1', 's2'])]
+  const sessions = {
+    s1: { id: 's1', displayTitle: 'One', updatedAt: PIN_NOW, running: false },
+    s2: { id: 's2', displayTitle: 'Two', updatedAt: PIN_NOW, running: false },
+  }
+  const model = buildPinnedView(['s1', 's2'], items, sessions, new Map(), [], PIN_NOW)
+  const tree = PinnedSection({ model, sessions, statuses: new Map(), archived: [], openSession() {}, unpinSession() {} })
+  const all = nodes(tree)
+  const laterGroup = all.find((node) => node.props
+    && String(node.props.className).includes('dsws-pinned-latergroup'))
+  assert.ok(laterGroup, 'the Later group renders')
+  const bar = all.find((node) => node.props
+    && String(node.props.className).includes('dsws-pinned-statusbar'))
+  assert.ok(bar, 'the status bar renders')
+  assert.ok(
+    nodes(laterGroup).some((node) => typeof node.children?.[0] === 'string'
+      && node.children.join('').includes('waiting for reboot')),
+    'the note is shown on the parked row',
+  )
+  const groups = all.filter((node) => node.props && node.props.className === 'dsws-pinned-group')
+  assert.equal(groups.length, 1, 'only the workspace group remains')
+  const rows = groups[0].children.filter((node) => node.props
+    && String(node.props.className).includes('dsws-pinned-row'))
+  assert.equal(rows.length, 1, 'the parked row is lifted out of its group')
+})
+
+test('a parked row exposes unpark, and nothing streams while parked', () => {
+  const { module } = mountClient({
+    'dsh-workspace-status/later/v1': JSON.stringify({ s1: { note: '', at: 5 } }),
+  })
+  const { buildPinnedView, PinnedSection } = module.__test
+  const items = [workspace('w-api', 'api', ['s1'])]
+  const sessions = { s1: { id: 's1', displayTitle: 'One', updatedAt: PIN_NOW, running: false } }
+  const model = buildPinnedView(['s1'], items, sessions, new Map(), [], PIN_NOW)
+  const tree = PinnedSection({ model, sessions, statuses: new Map(), archived: [], openSession() {}, unpinSession() {} })
+  const unpark = nodes(tree).find((node) => node.props
+    && String(node.props.className).includes('dsws-pinned-bookmark')
+    && node.props['data-on'] === 'true')
+  assert.ok(unpark, 'the parked row carries an unpark control')
+  const bar = nodes(tree).find((node) => node.props
+    && String(node.props.className).includes('dsws-pinned-statusbar'))
+  assert.ok(bar.children.some((segment) => segment.children.some((child) => typeof child === 'string'
+    && child.includes('1 later'))), 'the bar counts the parked conversation')
+})
+
 test('notification diff is silent on first sight and fires on waiting transitions', () => {
   const { module } = loadClient()
   const { notificationEvents, notificationContent } = module.__test
@@ -490,6 +546,43 @@ test('notification diff is silent on first sight and fires on waiting transition
   assert.match(content.title, /Book flights/)
   assert.match(content.body, /approval/i)
   assert.match(content.body, /travel/)
+})
+
+test('parked conversations advance state without emitting events', () => {
+  const { module } = loadClient()
+  const { notificationEvents } = module.__test
+  // Build the previous map inside the client realm so `instanceof Map` holds.
+  const idle = { id: 's1', title: 'One', pendingKind: null, running: false, completionUnread: false }
+  const seed = notificationEvents(new Map(), [idle])
+  const waiting = { ...idle, pendingKind: 'approval' }
+  const quiet = notificationEvents(seed.next, [waiting], new Set(['s1']))
+  assert.equal(quiet.events.length, 0, 'parked transitions stay silent')
+  assert.equal(quiet.next.get('s1').pendingKind, 'approval', 'state still advances')
+  const replay = notificationEvents(quiet.next, [waiting], new Set())
+  assert.equal(replay.events.length, 0, 'unparking cannot replay history')
+  const loud = notificationEvents(seed.next, [waiting], new Set())
+  assert.equal(loud.events.length, 1, 'the same transition notifies when not parked')
+})
+
+test('parked entries keep their note, skip unusable rows and queue oldest first', () => {
+  const { module } = loadClient()
+  const { buildLaterView } = module.__test
+  const sessions = {
+    s1: { id: 's1', displayTitle: 'Boot', updatedAt: PIN_NOW },
+    s2: { id: 's2', displayTitle: 'Later one', updatedAt: PIN_NOW },
+    s3: { id: 's3', displayTitle: 'Child', origin: 'subagent', updatedAt: PIN_NOW },
+  }
+  const later = {
+    s2: { note: 'after the reboot', at: 200 },
+    s1: { note: '', at: 100 },
+    s3: { note: 'ignored', at: 50 },
+    s4: { note: 'missing row', at: 10 },
+  }
+  const view = buildLaterView(later, sessions, new Map(), [], PIN_NOW)
+  assert.equal(view.count, 2)
+  assert.equal(view.entries.map((entry) => entry.id).join(','), 's1,s2')
+  assert.equal(view.entries[1].note, 'after the reboot')
+  assert.equal(buildLaterView(later, sessions, new Map(), ['s2'], PIN_NOW).count, 1, 'archived rows are skipped')
 })
 
 test('finished notifications fire once when a running pinned session stops unread', () => {

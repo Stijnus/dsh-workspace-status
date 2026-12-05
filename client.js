@@ -75,6 +75,9 @@ window.__ModuleLoader__.load({
     /** Browser-local preference store for pinned-conversation notifications. */
     const NOTIFY_STORE_KEY = 'dsh-workspace-status/notifications/v1'
 
+    /** Browser-local "work on this later" marks, keyed by Session id. */
+    const LATER_STORE_KEY = 'dsh-workspace-status/later/v1'
+
     /** The renderer's Notification constructor, when the platform has one. */
     const NOTIFICATION_API = typeof Notification === 'undefined' ? undefined : Notification
 
@@ -103,6 +106,7 @@ window.__ModuleLoader__.load({
         'activity.waiting': '{n} waiting for you',
         'activity.running': '{n} running',
         'activity.done': '{n} recently finished',
+        'activity.later': '{n} later',
         'activity.unnamed': 'Ungrouped',
         'activity.more': 'and {n} more',
         'activity.listSeparator': ', ',
@@ -134,6 +138,14 @@ window.__ModuleLoader__.load({
         'notify.finished.title': '{title} finished',
         'notify.finished.body': 'Finished and not opened yet · {workspace}',
         'notify.dismiss': 'Dismiss',
+        'later.title': 'Later',
+        'later.mark': 'Mark for later',
+        'later.markAria': 'Mark {title} for later',
+        'later.unmark': 'Stop deferring',
+        'later.unmarkAria': 'Stop deferring {title}',
+        'later.note': 'Why later? e.g. waiting for reboot',
+        'later.groupAria': 'Conversations parked for later',
+        'later.noteFallback': 'No note',
         'star.suite': 'Star the suite',
       },
       zh: {
@@ -141,6 +153,7 @@ window.__ModuleLoader__.load({
         'activity.waiting': '{n} 个等待你处理',
         'activity.running': '{n} 个运行中',
         'activity.done': '{n} 个刚刚完成',
+        'activity.later': '{n} 个稍后处理',
         'activity.unnamed': '未分组',
         'activity.more': '等 {n} 个',
         'activity.listSeparator': '、',
@@ -172,6 +185,14 @@ window.__ModuleLoader__.load({
         'notify.finished.title': '{title} 已完成',
         'notify.finished.body': '已完成且尚未打开 · {workspace}',
         'notify.dismiss': '关闭',
+        'later.title': '稍后处理',
+        'later.mark': '标记为稍后处理',
+        'later.markAria': '将 {title} 标记为稍后处理',
+        'later.unmark': '取消稍后处理',
+        'later.unmarkAria': '取消 {title} 的稍后处理',
+        'later.note': '为什么稍后？例如：等待重启',
+        'later.groupAria': '已推迟到稍后处理的会话',
+        'later.noteFallback': '无备注',
         'star.suite': '为插件套件点星',
       },
     }
@@ -285,6 +306,19 @@ window.__ModuleLoader__.load({
       return h('svg', {
         width: 14, height: 14, viewBox: '0 0 24 24', 'aria-hidden': 'true', focusable: 'false',
       }, h('path', { d: BELL_PATH, fill: 'currentColor' }))
+    }
+
+    /** Render the later bookmark; `filled` marks a parked Session. */
+    function bookmarkIcon(filled) {
+      return h('svg', {
+        width: 13, height: 13, viewBox: '0 0 24 24', 'aria-hidden': 'true', focusable: 'false',
+      }, h('path', {
+        d: 'M7 3.75h10a1.25 1.25 0 0 1 1.25 1.25v16.1a.4.4 0 0 1-.62.33L12 17.3l-5.63 4.13a.4.4 0 0 1-.62-.33V5A1.25 1.25 0 0 1 7 3.75Z',
+        fill: filled ? 'currentColor' : 'none',
+        stroke: 'currentColor',
+        'stroke-width': filled ? 0 : 1.6,
+        'stroke-linejoin': 'round',
+      }))
     }
 
     /** Render the sound toggle glyph. */
@@ -806,7 +840,7 @@ window.__ModuleLoader__.load({
       '.dsws-pinned-group-head:hover .dsws-pinned-fileglyph,.dsws-pinned-group-head:focus-visible .dsws-pinned-fileglyph{display:none}',
       '.dsws-pinned-group-head:hover .dsws-pinned-arrow,.dsws-pinned-group-head:focus-visible .dsws-pinned-arrow{display:inline-flex}',
       '.dsws-pinned-group-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
-      '.dsws-pinned-group-count{flex:none;color:var(--dsws-alias-label-tertiary);font-size:12px;line-height:17px;',
+      '.dsws-pinned-group-count{flex:none;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:17px;',
       'font-variant-numeric:tabular-nums}',
       '.dsws-pinned-row{display:flex;align-items:center;box-sizing:border-box;width:100%;height:32px;',
       'margin:0;padding:0 6px 0 28px;border:0;border-radius:var(--dsw-radius-md);background:none;',
@@ -831,6 +865,28 @@ window.__ModuleLoader__.load({
       'background:none;color:var(--dsw-alias-label-tertiary);cursor:pointer}',
       '.dsws-pinned-unpin:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}',
       '.dsws-pinned-unpin:disabled{opacity:.45;cursor:default}',
+      '.dsws-pinned-statusbar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;',
+      'padding:0 8px 6px;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px}',
+      '.dsws-statusbar-seg{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}',
+      '.dsws-statusbar-dot{flex:none;width:6px;height:6px;border-radius:50%;',
+      'background:var(--dsw-alias-label-tertiary)}',
+      '.dsws-statusbar-dot[data-tone="wait"]{background:var(--dsw-alias-state-warn-primary)}',
+      '.dsws-statusbar-dot[data-tone="run"]{background:var(--dsw-static-deepseek-450)}',
+      '.dsws-statusbar-dot[data-tone="later"]{background:var(--dsw-alias-label-secondary)}',
+      '.dsws-pinned-latergroup{margin-top:2px}',
+      '.dsws-pinned-laterrow{align-items:flex-start;height:auto;min-height:32px;padding-top:3px;padding-bottom:3px}',
+      '.dsws-pinned-laterrow .dsws-pinned-dotslot{margin-top:2px}',
+      '.dsws-pinned-latertext{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}',
+      '.dsws-pinned-laternote{color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:15px;',
+      'overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '.dsws-pinned-bookmark{flex:none;width:22px;height:22px;margin-left:2px;display:inline-flex;',
+      'align-items:center;justify-content:center;padding:0;border:0;border-radius:var(--dsw-radius-sm);',
+      'background:none;color:var(--dsw-alias-label-tertiary);cursor:pointer}',
+      '.dsws-pinned-bookmark:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}',
+      '.dsws-pinned-bookmark[data-on="true"]{color:var(--dsw-alias-label-secondary)}',
+      '.dsws-pinned-note{flex:1;min-width:0;height:22px;box-sizing:border-box;padding:0 6px;',
+      'border:0.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);',
+      'background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px}',
       '@media (prefers-reduced-motion:reduce){',
       '.dsws-pinned-dot[data-state="ongoing"]{animation:none;opacity:.7}',
       '.dsws-pinned-chevron,.dsws-pinned-arrow{transition:none}}',
@@ -847,9 +903,11 @@ window.__ModuleLoader__.load({
      *
      * @param previous - previous per-session status map.
      * @param sessions - pinned sessions from the current model.
+     * @param muted - Sessions parked for later: their state still advances so
+     * unparking cannot replay history, but no event is emitted.
      * @returns the events to deliver plus the map for the next render.
      */
-    function notificationEvents(previous, sessions) {
+    function notificationEvents(previous, sessions, muted) {
       const next = new Map()
       const events = []
       for (const session of Array.isArray(sessions) ? sessions : []) {
@@ -862,10 +920,11 @@ window.__ModuleLoader__.load({
           next.set(session.id, state)
           continue
         }
-        if (pendingKind !== null && pendingKind !== prior.pendingKind) {
+        const parked = muted !== null && typeof muted?.has === 'function' && muted.has(session.id)
+        if (!parked && pendingKind !== null && pendingKind !== prior.pendingKind) {
           events.push({ type: 'waiting', session })
         }
-        if (completionUnread && !running && (prior.running === true || prior.completionUnread !== true)) {
+        if (!parked && completionUnread && !running && (prior.running === true || prior.completionUnread !== true)) {
           events.push({ type: 'finished', session })
         }
         next.set(session.id, state)
@@ -928,6 +987,104 @@ window.__ModuleLoader__.load({
         }
       }
       return prefs
+    }
+
+    /** Read the browser-local later marks without assuming storage access. */
+    function readLater() {
+      if (typeof localStorage === 'undefined') return {}
+      try {
+        const raw = localStorage.getItem(LATER_STORE_KEY)
+        if (typeof raw !== 'string' || raw === '') return {}
+        const parsed = JSON.parse(raw)
+        if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+        const later = {}
+        for (const [sessionId, value] of Object.entries(parsed)) {
+          if (typeof sessionId !== 'string' || sessionId === '') continue
+          if (value === null || typeof value !== 'object' || Array.isArray(value)) continue
+          later[sessionId] = {
+            note: typeof value.note === 'string' ? value.note.slice(0, 160) : '',
+            at: typeof value.at === 'number' && Number.isFinite(value.at) ? value.at : 0,
+          }
+        }
+        return later
+      } catch {
+        return {}
+      }
+    }
+
+    /** Persist the later marks and return the value for a state update. */
+    function writeLater(later) {
+      if (typeof localStorage !== 'undefined') {
+        try {
+          localStorage.setItem(LATER_STORE_KEY, JSON.stringify(later))
+        } catch {
+          // Storage may be unavailable; the in-memory marks still apply.
+        }
+      }
+      return later
+    }
+
+    /** Whether a Session is parked for later. */
+    function hasLater(later, sessionId) {
+      return later !== null && typeof later === 'object' && typeof sessionId === 'string'
+        && Object.prototype.hasOwnProperty.call(later, sessionId)
+    }
+
+    /** Park a Session with an optional note and return the next map. */
+    function setLater(later, sessionId, note) {
+      const next = { ...later }
+      next[sessionId] = { note: String(note ?? '').slice(0, 160), at: Date.now() }
+      return writeLater(next)
+    }
+
+    /** Clear one Session's later mark and return the next map. */
+    function clearLater(later, sessionId) {
+      const next = { ...later }
+      delete next[sessionId]
+      return writeLater(next)
+    }
+
+    /**
+     * Parked Sessions, oldest park first, with the same live facts the pinned
+     * rows carry. Archived, blank and subagent rows have no ordinary row to
+     * lift, so they are skipped exactly like the pinned view does.
+     * @param later - browser-local marks keyed by Session id.
+     * @param sessions - Session summaries keyed by id.
+     * @param statuses - Session UI status map.
+     * @param archivedSessionIds - registry archive set.
+     * @param now - render clock for the relative label.
+     * @returns the entries in queue order plus their count.
+     */
+    function buildLaterView(later, sessions, statuses, archivedSessionIds, now) {
+      const byId = sessions !== null && typeof sessions === 'object' ? sessions : {}
+      const archived = new Set(Array.isArray(archivedSessionIds) ? archivedSessionIds : [])
+      const statusMap = statuses !== null && typeof statuses?.get === 'function' ? statuses : undefined
+      const children = childMap(byId)
+      const entries = []
+      for (const [sessionId, mark] of Object.entries(later ?? {})) {
+        const row = byId[sessionId]
+        if (row === null || row === undefined) continue
+        if (archived.has(sessionId)) continue
+        if (row.origin === 'subagent' || row.blank === true) continue
+        const facts = sessionFacts(sessionId, row, statusMap, children, byId)
+        entries.push({
+          id: sessionId,
+          title: typeof row.displayTitle === 'string' && row.displayTitle !== ''
+            ? row.displayTitle
+            : typeof row.title === 'string' && row.title !== ''
+              ? row.title
+              : message('pinned.untitled'),
+          note: typeof mark?.note === 'string' ? mark.note : '',
+          at: typeof mark?.at === 'number' ? mark.at : 0,
+          time: relativeTime(row.updatedAt, now),
+          mark: facts.mark,
+          pendingKind: facts.pendingKind,
+          running: facts.running,
+          completionUnread: facts.completionUnread,
+        })
+      }
+      entries.sort((left, right) => left.at - right.at)
+      return { entries, count: entries.length }
     }
 
     /** Lazily created audio context for the optional chime. */
@@ -1058,7 +1215,7 @@ window.__ModuleLoader__.load({
      * the Workspace feed, groups it per Workspace, and unpins through the
      * Workspace service so the official tree and this section update together.
      */
-    function PinnedSection({ model, openSession, unpinSession }) {
+    function PinnedSection({ model, sessions, statuses, archived, openSession, unpinSession }) {
       const [view, setView] = React.useState(readViewState)
       const [pending, setPending] = React.useState(() => ({}))
       const [notifyPrefs, setNotifyPrefs] = React.useState(readNotificationPrefs)
@@ -1068,6 +1225,8 @@ window.__ModuleLoader__.load({
       const notifyStateRef = React.useRef(new Map())
       const [notices, setNotices] = React.useState([])
       const noticeTimers = React.useRef(new Map())
+      const [later, setLaterState] = React.useState(readLater)
+      const [editingLater, setEditingLater] = React.useState(null)
 
       const dismissNotice = (id) => {
         const timer = noticeTimers.current.get(id)
@@ -1104,8 +1263,9 @@ window.__ModuleLoader__.load({
       // advances even while notifications are off, so turning them on cannot
       // replay history.
       React.useEffect(() => {
-        const sessions = model.groups.flatMap((group) => group.sessions)
-        const { events, next } = notificationEvents(notifyStateRef.current, sessions)
+        const pinnedSessions = model.groups.flatMap((group) => group.sessions)
+        const muted = new Set(Object.keys(later))
+        const { events, next } = notificationEvents(notifyStateRef.current, pinnedSessions, muted)
         notifyStateRef.current = next
         if (events.length === 0) return
         if (!notifyPrefs.enabled) return
@@ -1144,7 +1304,7 @@ window.__ModuleLoader__.load({
           }
         }
         if (delivered && notifyPrefs.sound) playChime()
-      }, [model, notifyPrefs.enabled, notifyPrefs.sound, permission, openSession])
+      }, [model, later, notifyPrefs.enabled, notifyPrefs.sound, permission, openSession])
 
       const sendTestNotification = (osAllowed = permission === 'granted') => {
         const title = message('notify.enabled.title')
@@ -1233,6 +1393,31 @@ window.__ModuleLoader__.load({
 
       const sectionOpen = view.sectionCollapsed !== true
       const rows = []
+
+      const laterModel = React.useMemo(
+        () => buildLaterView(later, sessions, statuses, archived, Date.now()),
+        [later, sessions, statuses, archived],
+      )
+      // Parked conversations leave their workspace group: they are lifted into
+      // the Later group, so one row never appears twice.
+      const visibleGroups = React.useMemo(
+        () => model.groups
+          .map((group) => ({
+            ...group,
+            sessions: group.sessions.filter((session) => !hasLater(later, session.id)),
+          }))
+          .map((group) => ({ ...group, count: group.sessions.length }))
+          .filter((group) => group.count > 0),
+        [model, later],
+      )
+      const waitingNow = visibleGroups.reduce(
+        (total, group) => total + group.sessions.filter((session) => session.mark === 'warning').length,
+        0,
+      )
+      const runningNow = visibleGroups.reduce(
+        (total, group) => total + group.sessions.filter((session) => session.mark === 'ongoing').length,
+        0,
+      )
 
       rows.push(h(
         'div',
@@ -1337,8 +1522,102 @@ window.__ModuleLoader__.load({
         ))
       }
 
+      const statusSegments = []
+      if (waitingNow > 0) statusSegments.push(['wait', message('activity.waiting', { n: waitingNow })])
+      if (runningNow > 0) statusSegments.push(['run', message('activity.running', { n: runningNow })])
+      if (laterModel.count > 0) statusSegments.push(['later', message('activity.later', { n: laterModel.count })])
+      if (statusSegments.length > 0) {
+        rows.push(h(
+          'div',
+          { key: 'statusbar', className: 'dsws-pinned-statusbar', role: 'status', 'aria-live': 'polite' },
+          statusSegments.map(([tone, label]) => h(
+            'span',
+            { key: tone, className: 'dsws-statusbar-seg' },
+            h('span', { className: 'dsws-statusbar-dot', 'data-tone': tone }),
+            label,
+          )),
+        ))
+      }
+
+      if (laterModel.count > 0) {
+        const laterOpen = view.groups['__later'] !== true
+        const laterRows = [h(
+          'button',
+          {
+            key: 'later-head',
+            type: 'button',
+            className: 'dsws-pinned-group-head dsws-pinned-laterhead',
+            'aria-expanded': String(laterOpen),
+            'aria-label': message('later.groupAria'),
+            onClick: () => toggleGroup('__later'),
+          },
+          h('span', { className: 'dsws-pinned-fileglyph' }, bookmarkIcon(false)),
+          h('span', { className: 'dsws-pinned-arrow' }, chevronIcon()),
+          h('span', { className: 'dsws-pinned-group-title' }, message('later.title')),
+          h('span', { className: 'dsws-pinned-group-count' }, String(laterModel.count)),
+        )]
+        if (laterOpen) {
+          for (const entry of laterModel.entries) {
+            laterRows.push(h(
+              'div',
+              {
+                key: entry.id,
+                className: 'dsws-pinned-row dsws-pinned-laterrow',
+                role: 'treeitem',
+                tabIndex: 0,
+                title: entry.title,
+                onClick: () => open(entry.id),
+                onKeyDown: (event) => {
+                  if (event.key !== 'Enter' && event.key !== ' ') return
+                  event.preventDefault()
+                  open(entry.id)
+                },
+              },
+              h(
+                'span',
+                { className: 'dsws-pinned-dotslot' },
+                entry.mark === undefined
+                  ? null
+                  : h('span', { className: 'dsws-pinned-dot', 'data-state': entry.mark }),
+              ),
+              h(
+                'span',
+                { className: 'dsws-pinned-latertext' },
+                h('span', { className: 'dsws-pinned-row-title' }, entry.title),
+                h(
+                  'span',
+                  { className: 'dsws-pinned-laternote' },
+                  entry.note !== '' ? entry.note : message('later.noteFallback'),
+                ),
+              ),
+              entry.time === '' ? null : h('span', { className: 'dsws-pinned-time' }, entry.time),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'dsws-pinned-bookmark',
+                  'data-on': 'true',
+                  title: message('later.unmark'),
+                  'aria-label': message('later.unmarkAria', { title: entry.title }),
+                  onClick: (event) => {
+                    event.stopPropagation()
+                    setLaterState(clearLater(later, entry.id))
+                  },
+                },
+                bookmarkIcon(true),
+              ),
+            ))
+          }
+        }
+        rows.push(h(
+          'div',
+          { key: 'later-group', className: 'dsws-pinned-group dsws-pinned-latergroup', role: 'group' },
+          laterRows,
+        ))
+      }
+
       if (sectionOpen) {
-        for (const group of model.groups) {
+        for (const group of visibleGroups) {
           const expanded = view.groups[group.key] !== true
           const title = group.title !== '' ? group.title : message('activity.unnamed')
           const groupRows = []
@@ -1383,8 +1662,44 @@ window.__ModuleLoader__.load({
                     ? null
                     : h('span', { className: 'dsws-pinned-dot', 'data-state': session.mark }),
                 ),
-                h('span', { className: 'dsws-pinned-row-title' }, session.title),
+                editingLater === session.id
+                  ? h('input', {
+                    className: 'dsws-pinned-note',
+                    defaultValue: later[session.id] === undefined ? '' : later[session.id].note,
+                    placeholder: message('later.note'),
+                    onClick: (event) => event.stopPropagation(),
+                    onKeyDown: (event) => {
+                      event.stopPropagation()
+                      if (event.key === 'Enter') {
+                        event.preventDefault()
+                        setLaterState(setLater(later, session.id, event.currentTarget.value))
+                        setEditingLater(null)
+                      } else if (event.key === 'Escape') {
+                        event.preventDefault()
+                        setEditingLater(null)
+                      }
+                    },
+                    onBlur: (event) => {
+                      setLaterState(setLater(later, session.id, event.currentTarget.value))
+                      setEditingLater(null)
+                    },
+                  })
+                  : h('span', { className: 'dsws-pinned-row-title' }, session.title),
                 session.time === '' ? null : h('span', { className: 'dsws-pinned-time' }, session.time),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'dsws-pinned-bookmark',
+                    title: message('later.mark'),
+                    'aria-label': message('later.markAria', { title: session.title }),
+                    onClick: (event) => {
+                      event.stopPropagation()
+                      setEditingLater(session.id)
+                    },
+                  },
+                  bookmarkIcon(false),
+                ),
                 h(
                   'button',
                   {
@@ -1534,6 +1849,9 @@ window.__ModuleLoader__.load({
       if (pinnedModel.total > 0) {
         const section = h(PinnedSection, {
           model: pinnedModel,
+          sessions: byId,
+          statuses,
+          archived,
           openSession: typeof externalOpenSession === 'function' ? externalOpenSession : noop,
           unpinSession: typeof externalUnpinSession === 'function' ? externalUnpinSession : noopAsync,
         })
@@ -1627,7 +1945,13 @@ window.__ModuleLoader__.load({
         sessionFacts,
         notificationEvents,
         notificationContent,
+        buildLaterView,
+        readLater,
+        setLater,
+        clearLater,
+        hasLater,
         WorkspaceStatus,
+        PinnedSection,
         FINISHED_WINDOW_MS,
       },
     }
