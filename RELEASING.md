@@ -71,9 +71,10 @@ Rules for a shared checkout:
 
 **Next free version: 0.3.7.** Claim it here before tagging.
 
-The checks above are enforced, not remembered: this checkout carries a
-`.git/hooks/pre-push` guard. Pushing any `v*` tag fails while the version
-already exists on npm or while `RELEASING.md` lacks a claim row for it, and the
-failure message points back to this section. The hook is local to this checkout,
-so a separate clone or worktree does not inherit it — its first line of defence
-is still this document.
+The checks above are enforced, not remembered: `.githooks/pre-push` refuses a
+pushed `v*` tag while the version already exists on npm or while `RELEASING.md`
+lacks a claim row for it, and its message points back to this section. The hook
+is versioned, and `npm run prepare` — run automatically by `npm install` and
+`npm ci` in this repository — sets `core.hooksPath` to `.githooks`, so every
+clone and every parallel session gets it. From a copy that never ran an install,
+set it once by hand: `git config core.hooksPath .githooks`.

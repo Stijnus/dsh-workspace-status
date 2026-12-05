@@ -6,7 +6,8 @@
   "license": "MIT",
   "main": "index.js",
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "prepare": "git config core.hooksPath .githooks || true"
   },
   "keywords": [
     "dsh",
