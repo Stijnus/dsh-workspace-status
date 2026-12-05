@@ -70,3 +70,10 @@ Rules for a shared checkout:
 | 0.3.6 | Fork marker: branch glyph, indent, parent tooltip (includes 0.3.5) | parallel session; publish and bookkeeping completed by `lead` |
 
 **Next free version: 0.3.7.** Claim it here before tagging.
+
+The checks above are enforced, not remembered: this checkout carries a
+`.git/hooks/pre-push` guard. Pushing any `v*` tag fails while the version
+already exists on npm or while `RELEASING.md` lacks a claim row for it, and the
+failure message points back to this section. The hook is local to this checkout,
+so a separate clone or worktree does not inherit it — its first line of defence
+is still this document.
