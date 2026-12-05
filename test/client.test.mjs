@@ -433,6 +433,31 @@ test('without a mounted host the pinned row stays visible in the official list',
   assert.ok(!css.includes('[data-row-key="session:s2"]'))
 })
 
+test('without a mounted host the pinned section renders inline instead of vanishing', () => {
+  const { registrations } = mountClient()
+  const tree = render(registrations[0].component, {
+    items: [workspace('w-api', 'api', ['s1'])],
+    pinned: ['s1'],
+    sessions: { s1: { id: 's1', displayTitle: 'One', updatedAt: PIN_NOW, running: false } },
+    statuses: {},
+  })
+  const fallback = nodes(tree).find((node) => node.props && node.props['data-fallback'] === 'true')
+  assert.ok(fallback, 'the section falls back into the footer slot')
+  assert.match(fallback.props.className, /dsws-pinned-fallback/)
+  assert.ok(styleText(tree).includes('.dsws-pinned-fallback'), 'the fallback styling ships with the sheet')
+
+  const idle = render(registrations[0].component, {
+    items: [workspace('w-api', 'api', ['s1'])],
+    pinned: [],
+    sessions: { s1: { id: 's1', displayTitle: 'One', updatedAt: PIN_NOW, running: false } },
+    statuses: {},
+  })
+  assert.ok(
+    !nodes(idle).some((node) => node.props && node.props['data-fallback'] === 'true'),
+    'no fallback without pinned conversations',
+  )
+})
+
 test('an archived pinned session is neither shown nor hidden', () => {
   const { registrations } = mountClient()
   const tree = render(registrations[0].component, {

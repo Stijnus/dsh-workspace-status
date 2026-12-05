@@ -6,6 +6,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-05
+
+### Added
+
+- When the shell no longer exposes the sidebar region the pinned section is
+  portaled into, the section now renders inline in the sidebar footer and logs
+  one console warning naming the fallback. A future layout change therefore
+  looks wrong and stays reachable instead of looking like the feature was never
+  installed.
+
 ## [0.3.3] - 2026-12-05
 
 ### Fixed

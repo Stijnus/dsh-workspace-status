@@ -746,6 +746,8 @@ window.__ModuleLoader__.load({
       '--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);',
       '--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2)}',
       '.dsws-pinned[data-rail="true"],.dsws-pinned:empty{display:none}',
+      '.dsws-pinned-fallback{max-height:min(30vh,220px);margin:0 0 4px;padding-top:4px;',
+      'border-top:0.5px solid var(--dsw-alias-border-l2)}',
       '.dsws-pinned-headerrow{display:flex;align-items:center;gap:2px;margin:0;padding:0 2px 0 0}',
       '.dsws-pinned-header{display:flex;align-items:center;gap:6px;box-sizing:border-box;flex:1;min-width:0;height:30px;',
       'margin:0;padding:0 8px;border:0;border-radius:var(--dsw-radius-md);background:none;',
@@ -1492,8 +1494,19 @@ window.__ModuleLoader__.load({
         let raf = 0
         const retry = () => {
           attached = attachPinnedHost(markerRef.current)
-          if (attached === null && ++frame < 120) raf = window.requestAnimationFrame(retry)
-          else if (attached !== null) setPortalHost(attached.host)
+          if (attached !== null) {
+            setPortalHost(attached.host)
+            return
+          }
+          if (++frame < 120) {
+            raf = window.requestAnimationFrame(retry)
+            return
+          }
+          // Give the fallback a voice: without a host the section still renders
+          // inline, and this line is what a bug report can be searched for.
+          if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+            console.warn('dsh-workspace-status: sidebar region not found; the pinned section falls back to the footer slot')
+          }
         }
         if (attached !== null) setPortalHost(attached.host)
         else if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') raf = window.requestAnimationFrame(retry)
@@ -1518,16 +1531,24 @@ window.__ModuleLoader__.load({
         key: 'anchor', ref: markerRef, className: 'dsws-anchor', 'aria-hidden': 'true',
       }))
 
-      if (portalHost !== undefined && pinnedModel.total > 0) {
-        children.push(ReactDOM.createPortal(
-          h(PinnedSection, {
-            model: pinnedModel,
-            openSession: typeof externalOpenSession === 'function' ? externalOpenSession : noop,
-            unpinSession: typeof externalUnpinSession === 'function' ? externalUnpinSession : noopAsync,
-          }),
-          portalHost,
-          ENTRY_ID,
-        ))
+      if (pinnedModel.total > 0) {
+        const section = h(PinnedSection, {
+          model: pinnedModel,
+          openSession: typeof externalOpenSession === 'function' ? externalOpenSession : noop,
+          unpinSession: typeof externalUnpinSession === 'function' ? externalUnpinSession : noopAsync,
+        })
+        if (portalHost !== undefined) {
+          children.push(ReactDOM.createPortal(section, portalHost, ENTRY_ID))
+        } else {
+          // The sidebar region is absent or never appeared. Keep the section
+          // reachable in the footer slot instead of dropping it silently: a
+          // future shell layout change must look odd, not disappear.
+          children.push(h('div', {
+            key: 'pinned-fallback',
+            className: 'dsws-pinned dsws-pinned-fallback',
+            'data-fallback': 'true',
+          }, section))
+        }
       }
 
       return h(React.Fragment, null, children)
