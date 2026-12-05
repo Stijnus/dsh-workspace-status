@@ -42,3 +42,31 @@ carries a SLSA provenance attestation (`https://slsa.dev/provenance/v1`).
    `gh release create v<version> --title "<version> — <summary>" --notes-file <file>`.
 7. Install the registry build over the dev copy when done:
    `dsh plugin --profile desktop add dsh-workspace-status@<version>`.
+
+## Parallel sessions
+
+More than one agent session can work in this checkout at the same time. The
+0.3.5/0.3.6 pair shows how that goes wrong: one session tagged `v0.3.5` from a
+tree that did not yet contain the other session's work, and the fork-marker
+commit was first labelled 0.3.5 before being renamed to 0.3.6.
+
+Rules for a shared checkout:
+
+1. **Never tag a version that already exists on npm.** Check
+   `npm view dsh-workspace-status versions` before `git tag`.
+2. **Tag only from a tree that contains every pending feature.** Fetch, run
+   `npm test`, and confirm `git status` is clean first.
+3. **Claim the version here before tagging.** Append a line to the ledger
+   below and commit it; whoever commits the claim first owns that number.
+4. **Finish the bookkeeping in the same pass**: the tag workflow's npm publish,
+   then the canonical `market-index.json` here, the live index in
+   `dsh-composer-predictions/market-index.json`, and the GitHub release.
+
+### Release claims
+
+| Version | What shipped | Claimed by |
+|---|---|---|
+| 0.3.5 | Pinned-section status bar, work-on-later parking, theme-token fix | `lead` session |
+| 0.3.6 | Fork marker: branch glyph, indent, parent tooltip (includes 0.3.5) | parallel session; publish and bookkeeping completed by `lead` |
+
+**Next free version: 0.3.7.** Claim it here before tagging.
