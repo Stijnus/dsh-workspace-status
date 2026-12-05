@@ -10,6 +10,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Forked conversations are marked in the sidebar: a branch glyph, a 14px
+  indent and a tooltip naming the parent, derived from the `parentId` the
+  session feed already carries. The marker is additive CSS plus a `title`
+  attribute on the row — row order, grouping and the shipped tree are
+  untouched, so a fork still sits where its timestamp puts it.
+
+## [0.3.5] - 2026-12-05
+
+### Added
+
 - A status bar under the Pinned header: one line summarising how many pinned
   conversations are waiting for you, running, or parked for later.
 - "Work on later": park a conversation from its row with an optional one-line

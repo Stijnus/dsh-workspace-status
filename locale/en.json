@@ -11,6 +11,8 @@
   "activity.unnamed": "Ungrouped",
   "activity.more": "and {n} more",
   "activity.listSeparator": ", ",
+  "branch.from": "Branched from {title}",
+  "branch.fromUnknown": "Branched from an earlier conversation",
   "pinned.title": "Pinned",
   "pinned.untitled": "Untitled",
   "pinned.unpin": "Unpin",

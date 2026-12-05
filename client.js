@@ -93,6 +93,11 @@ window.__ModuleLoader__.load({
       `.${SR_CLASS}{position:absolute;width:1px;height:1px;margin:-1px;padding:0;`,
       'overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;border:0}',
       '.dsws-anchor{display:none!important}',
+      // A single branch glyph shared by every forked row; the mask keeps it
+      // theme-coloured through the row's own CSS variable.
+      ':root{--dsws-branch-icon:url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' ',
+      'viewBox=\'0 0 16 16\' fill=\'none\' stroke=\'%23000\' stroke-width=\'1.5\' stroke-linecap=\'round\' ',
+      'stroke-linejoin=\'round\'%3E%3Cpath d=\'M3.5 2.5v6a3 3 0 0 0 3 3h6\'/%3E%3Cpath d=\'M10 8.5l3 3-3 3\'/%3E%3C/svg%3E")}',
     ].join('')
 
     /**
@@ -110,6 +115,8 @@ window.__ModuleLoader__.load({
         'activity.unnamed': 'Ungrouped',
         'activity.more': 'and {n} more',
         'activity.listSeparator': ', ',
+        'branch.from': 'Branched from {title}',
+        'branch.fromUnknown': 'Branched from an earlier conversation',
         'pinned.title': 'Pinned',
         'pinned.untitled': 'Untitled',
         'pinned.unpin': 'Unpin',
@@ -157,6 +164,8 @@ window.__ModuleLoader__.load({
         'activity.unnamed': '未分组',
         'activity.more': '等 {n} 个',
         'activity.listSeparator': '、',
+        'branch.from': '分支自 {title}',
+        'branch.fromUnknown': '分支自更早的会话',
         'pinned.title': '已置顶',
         'pinned.untitled': '未命名',
         'pinned.unpin': '取消置顶',
@@ -766,6 +775,113 @@ window.__ModuleLoader__.load({
       if (!Array.isArray(ids) || ids.length === 0) return ''
       const rows = ids.map((id) => `[data-row-key="session:${quote(id)}"]`).join(',')
       return `${rows}{display:none!important}`
+    }
+
+    /**
+     * Sessions that continue another conversation, keyed by session id.
+     *
+     * The shell keeps forks flat: the stored session records its parent and the
+     * sidebar summary carries it as `parentId`, but no shipped row reads the
+     * relation — the only hint is the "(n)" the fork action appends to the
+     * title. The marker gives such a row a branch glyph, an indent, and the
+     * parent's name in its tooltip.
+     *
+     * A self-parented row (a corrupt or hand-edited header) is ignored, and a
+     * parent that is no longer listed still marks the child, with a generic
+     * tooltip: the branch is real even when the parent was archived away.
+     * @param byId - session summaries from the sidebar feed.
+     * @returns one entry per forked session: its parent id and tooltip text.
+     */
+    function branchRows(byId) {
+      const rows = new Map()
+      if (byId === null || typeof byId !== 'object') return rows
+      for (const [id, row] of Object.entries(byId)) {
+        const parentId = row !== null && typeof row === 'object' && typeof row.parentId === 'string'
+          ? row.parentId
+          : ''
+        if (parentId === '' || parentId === id) continue
+        const parent = byId[parentId]
+        const parentTitle = parent !== null && typeof parent === 'object'
+          ? typeof parent.displayTitle === 'string' && parent.displayTitle !== ''
+            ? parent.displayTitle
+            : typeof parent.title === 'string' && parent.title !== ''
+              ? parent.title
+              : ''
+          : ''
+        rows.set(id, {
+          parentId,
+          tip: parentTitle === ''
+            ? message('branch.fromUnknown')
+            : message('branch.from', { title: parentTitle }),
+        })
+      }
+      return rows
+    }
+
+    /**
+     * Indent and glyph for the forked rows, one rule per row.
+     *
+     * The indent repeats the shell's own padding formula plus a step, so a row
+     * that already carries a workspace indent keeps it. The glyph is a masked
+     * background rather than a text node: it inherits the theme colour and
+     * cannot be selected or read out.
+     * @param branches - map from branchRows().
+     * @returns CSS text, or an empty string when nothing is forked.
+     */
+    function branchCss(branches) {
+      // Duck-typed rather than `instanceof Map`: the bundle is loaded in a
+      // separate realm, where a Map built by the shell is not this realm's Map.
+      if (branches === null || branches === undefined || typeof branches.keys !== 'function') return ''
+      if (typeof branches.size !== 'number' || branches.size === 0) return ''
+      const rules = []
+      for (const id of branches.keys()) {
+        const row = `[data-row-key="session:${quote(id)}"]`
+        rules.push(`${row}{padding-inline-start:calc(var(--dsh-sidebar-row-padding) - var(--dsh-sidebar-paint-inset) + var(--dsh-workspace-indent,0px) + 14px)}`)
+        rules.push(
+          `${row}::before{content:"";flex:none;width:12px;height:12px;margin-right:1px;`,
+          'background-color:var(--dsw-alias-label-tertiary);',
+          '-webkit-mask:var(--dsws-branch-icon) center / 12px 12px no-repeat;',
+          'mask:var(--dsws-branch-icon) center / 12px 12px no-repeat}',
+        )
+      }
+      return rules.join('')
+    }
+
+    /**
+     * Write the branch tooltip onto the shipped rows.
+     *
+     * CSS can indent and draw the glyph, but the parent's name only reaches a
+     * row through its `title` attribute, which the shell does not set on
+     * session rows. The marker attribute remembers that the tooltip is ours, so
+     * it is removed again once the session stops being a fork.
+     * @param doc - document that owns the sidebar.
+     * @param branches - map from branchRows().
+     */
+    function syncBranchTitles(doc, branches) {
+      if (doc === null || doc === undefined || typeof doc.querySelectorAll !== 'function') return
+      if (branches === null || branches === undefined || typeof branches.get !== 'function') return
+      let rows
+      try {
+        rows = doc.querySelectorAll('[data-row-key^="session:"]')
+      } catch {
+        return
+      }
+      for (const row of rows) {
+        const key = row.getAttribute('data-row-key') ?? ''
+        if (!key.startsWith('session:')) continue
+        const branch = branches.get(key.slice('session:'.length))
+        if (branch === undefined) {
+          if (row.getAttribute('data-dsws-branch-tip') !== null) {
+            row.removeAttribute('data-dsws-branch-tip')
+            row.removeAttribute('title')
+          }
+          continue
+        }
+        if (row.getAttribute('data-dsws-branch-tip') !== branch.tip) {
+          row.setAttribute('data-dsws-branch-tip', branch.tip)
+          row.setAttribute('title', branch.tip)
+        }
+      }
     }
 
     /**
@@ -1794,6 +1910,23 @@ window.__ModuleLoader__.load({
         [items, byId, statuses, archived, watchRef],
       )
 
+      const branches = React.useMemo(() => branchRows(byId), [byId])
+
+      // The glyph and indent are CSS; the parent's name has to be written onto
+      // the shipped row, once at render and once after the list commits.
+      React.useEffect(() => {
+        if (typeof document === 'undefined') return undefined
+        const apply = () => {
+          syncBranchTitles(document, branches)
+        }
+        apply()
+        if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') return undefined
+        const raf = window.requestAnimationFrame(apply)
+        return () => {
+          window.cancelAnimationFrame(raf)
+        }
+      }, [branches])
+
       const pinnedModel = React.useMemo(
         () => buildPinnedView(pinned, items, byId, statuses, archived, Date.now()),
         [pinned, items, byId, statuses, archived],
@@ -1835,7 +1968,7 @@ window.__ModuleLoader__.load({
 
 
 
-      const cssText = BASE_CSS + PINNED_CSS + rowCss(activity)
+      const cssText = BASE_CSS + PINNED_CSS + rowCss(activity) + branchCss(branches)
         + (portalHost === undefined ? '' : hideCss(pinnedModel.ids))
       const children = [h('style', { key: 'style', 'data-plugin-css': STYLE_ID }, cssText)]
 
@@ -1941,6 +2074,9 @@ window.__ModuleLoader__.load({
         relativeTime,
         buildPinnedView,
         hideCss,
+        branchRows,
+        branchCss,
+        syncBranchTitles,
         sessionMark,
         sessionFacts,
         notificationEvents,

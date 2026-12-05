@@ -464,6 +464,73 @@ test('without a mounted host the pinned section renders inline instead of vanish
   )
 })
 
+function fakeRow(key) {
+  const attrs = new Map([['data-row-key', key]])
+  return {
+    attrs,
+    getAttribute: (name) => (attrs.has(name) ? attrs.get(name) : null),
+    setAttribute: (name, value) => {
+      attrs.set(name, String(value))
+    },
+    removeAttribute: (name) => {
+      attrs.delete(name)
+    },
+  }
+}
+
+test('forked rows carry a branch glyph, an indent and the parent tooltip', () => {
+  const { module } = loadClient()
+  const { branchRows, branchCss } = module.__test
+  const rows = branchRows({
+    p1: { displayTitle: 'Parent work' },
+    c1: { displayTitle: 'Child (1)', parentId: 'p1' },
+    c2: { displayTitle: 'Orphan (1)', parentId: 'archived-away' },
+    c3: { displayTitle: 'Loop (1)', parentId: 'c3' },
+    plain: { displayTitle: 'Plain' },
+  })
+  assert.deepEqual([...rows.keys()].sort(), ['c1', 'c2'])
+  assert.match(rows.get('c1').tip, /Parent work/)
+  assert.match(rows.get('c2').tip, /earlier conversation/)
+
+  assert.equal(branchCss(new Map()), '')
+  const css = branchCss(rows)
+  assert.ok(css.includes('[data-row-key="session:c1"]'))
+  assert.ok(css.includes('padding-inline-start'))
+  assert.ok(css.includes('dsws-branch-icon'))
+  assert.ok(!css.includes('session:c3'), 'a self-parented row is not a branch')
+})
+
+test('the branch tooltip lands on the row and is cleared when the fork ends', () => {
+  const { module } = loadClient()
+  const { branchRows, syncBranchTitles } = module.__test
+  const child = fakeRow('session:c1')
+  const plain = fakeRow('session:p9')
+  const doc = { querySelectorAll: () => [child, plain] }
+
+  syncBranchTitles(doc, branchRows({ p1: { displayTitle: 'Parent' }, c1: { parentId: 'p1' } }))
+  assert.match(child.getAttribute('title'), /Parent/)
+  assert.equal(plain.getAttribute('title'), null)
+
+  syncBranchTitles(doc, new Map())
+  assert.equal(child.getAttribute('title'), null)
+})
+
+test('the published stylesheet marks a forked conversation from the feed', () => {
+  const { registrations } = mountClient()
+  const tree = render(registrations[0].component, {
+    items: [workspace('w-api', 'api', ['p1', 'c1'])],
+    sessions: {
+      p1: { displayTitle: 'Parent', updatedAt: PIN_NOW },
+      c1: { displayTitle: 'Child (1)', parentId: 'p1', updatedAt: PIN_NOW },
+    },
+    statuses: {},
+  })
+  const css = styleText(tree)
+  assert.ok(css.includes('[data-row-key="session:c1"]'))
+  assert.ok(css.includes('--dsws-branch-icon'))
+  assert.ok(!css.includes('[data-row-key="session:p1"]::before'), 'the parent itself is not marked')
+})
+
 test('an archived pinned session is neither shown nor hidden', () => {
   const { registrations } = mountClient()
   const tree = render(registrations[0].component, {

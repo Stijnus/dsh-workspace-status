@@ -11,6 +11,8 @@
   "activity.unnamed": "未分组",
   "activity.more": "等 {n} 个",
   "activity.listSeparator": "、",
+  "branch.from": "分支自 {title}",
+  "branch.fromUnknown": "分支自更早的会话",
   "pinned.title": "已置顶",
   "pinned.untitled": "未命名",
   "pinned.unpin": "取消置顶",
