@@ -30,7 +30,8 @@ test('package.json describes one self-contained bundle', async () => {
   ]) {
     assert.ok(pkg.dsh.client.inject.includes(id), `${id} is injected`)
   }
-  assert.match(pkg.dsh.compatibility.dsh, /^>=0\.2\.1-rc\.\d+ <0\.3\.0-0$/)
+  assert.match(pkg.dsh.compatibility.dsh, /^>=0\.2\.1-rc\.\d+ <0\.\d+\.0-0$/)
+  assert.equal(pkg.dsh.compatibility.dsh, pkg.engines.dsh)
 })
 
 test('the published entries and export map exist', async () => {

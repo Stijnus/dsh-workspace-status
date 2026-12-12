@@ -75,8 +75,9 @@ Rules for a shared checkout:
 | 0.3.7 | Park from the sidebar without pinning | `lead` session |
 | 0.4.0 | Waiting for you / Active now / Recently done rails; removed the Later feature | `lead` session |
 | 0.4.1 | Declare the package author so npm metadata matches the market listing | `lead` session |
+| 0.4.2 | Allow DSH 0.3.0-rc.1 in the engine range (boot-gate widening) | `lead` session |
 
-**Next free version: 0.4.2.** Claim it here before tagging.
+**Next free version: 0.4.3.** Claim it here before tagging.
 
 The checks above are enforced, not remembered: `.githooks/pre-push` refuses a
 pushed `v*` tag while the version already exists on npm or while `RELEASING.md`

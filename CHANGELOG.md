@@ -6,6 +6,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## 0.4.2 — 2026-12-12
+
+### Changed
+
+- Widen the declared `dsh` compatibility range to `>=0.2.1-rc.2 <0.4.0-0` in
+  `dsh.compatibility` and `engines`, so the plugin can load on DSH 0.3.0-rc.1.
+  This relaxes the boot gate only; runtime behaviour on 0.3.0 is not claimed by
+  this release.
+
 ## 0.4.1 — 2026-12-12
 
 ### Changed
