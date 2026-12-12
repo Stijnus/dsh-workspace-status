@@ -2,6 +2,7 @@
   "name": "dsh-workspace-status",
   "version": "0.4.0",
   "description": "Workspace status marks, a pinned-conversation section and pinned-only notifications for the DeepSeek Harness sidebar.",
+  "author": "stijnus",
   "type": "module",
   "license": "MIT",
   "main": "index.js",
