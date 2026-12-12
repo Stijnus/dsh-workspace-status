@@ -6,6 +6,34 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## 0.4.0 — 2026-12-12
+
+### Added
+
+- **Waiting for you rail**: every conversation with a pending interaction —
+  approval, plan review, question, or another wait — is listed at the top of
+  the sidebar, oldest wait first, with its reason, Workspace and relative time.
+  Pinned conversations are included so an approval is never missed.
+- **Active now rail**: every conversation with a running turn or a running
+  subagent is listed once above the browsing region, independent of which
+  Workspace groups are collapsed and without pinning anything. Each row shows
+  its live status mark, title, Workspace, running-agent count and relative
+  activity time; clicking a row opens the conversation. The rail follows the
+  status feed (no polling), remembers its collapse state, and hides itself when
+  nothing is live.
+- **Recently done rail**: turns that finished unread within the same one-hour
+  notice window are listed under Active now, newest finish first, with the
+  green done dot, title, Workspace and relative finish time. Opening a row
+  clears it. A finish watched by this mount uses the observed stop time, so a
+  long-running turn is not dated by its last prompt.
+
+### Removed
+
+- The **Later** / "mark for later" feature: the per-row bookmark control, the
+  Later group, parking notes and the muted-notification behavior are gone. The
+  pinned section is back to pinned conversations only, and pending work is
+  surfaced by the new Waiting for you rail instead.
+
 ## [0.3.7] - 2026-12-05
 
 ### Added

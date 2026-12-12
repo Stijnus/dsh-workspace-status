@@ -544,116 +544,6 @@ test('an archived pinned session is neither shown nor hidden', () => {
   assert.ok(!css.includes('data-row-key="session:s1"'))
 })
 
-test('a parked conversation leaves its workspace group and joins the Later group', () => {
-  const { module } = mountClient({
-    'dsh-workspace-status/later/v1': JSON.stringify({ s1: { note: 'waiting for reboot', at: 5 } }),
-  })
-  const { buildPinnedView, PinnedSection } = module.__test
-  const items = [workspace('w-api', 'api', ['s1', 's2'])]
-  const sessions = {
-    s1: { id: 's1', displayTitle: 'One', updatedAt: PIN_NOW, running: false },
-    s2: { id: 's2', displayTitle: 'Two', updatedAt: PIN_NOW, running: false },
-  }
-  const later = { s1: { note: 'waiting for reboot', at: 5 } }
-  const model = buildPinnedView(['s1', 's2'], items, sessions, new Map(), [], PIN_NOW)
-  const tree = PinnedSection({ model, sessions, statuses: new Map(), archived: [], later, setLaterState() {}, openSession() {}, unpinSession() {} })
-  const all = nodes(tree)
-  const laterGroup = all.find((node) => node.props
-    && String(node.props.className).includes('dsws-pinned-latergroup'))
-  assert.ok(laterGroup, 'the Later group renders')
-  const bar = all.find((node) => node.props
-    && String(node.props.className).includes('dsws-pinned-statusbar'))
-  assert.ok(bar, 'the status bar renders')
-  assert.ok(
-    nodes(laterGroup).some((node) => typeof node.children?.[0] === 'string'
-      && node.children.join('').includes('waiting for reboot')),
-    'the note is shown on the parked row',
-  )
-  const groups = all.filter((node) => node.props && node.props.className === 'dsws-pinned-group')
-  assert.equal(groups.length, 1, 'only the workspace group remains')
-  const rows = groups[0].children.filter((node) => node.props
-    && String(node.props.className).includes('dsws-pinned-row'))
-  assert.equal(rows.length, 1, 'the parked row is lifted out of its group')
-})
-
-test('a parked row exposes unpark, and nothing streams while parked', () => {
-  const { module } = mountClient({
-    'dsh-workspace-status/later/v1': JSON.stringify({ s1: { note: '', at: 5 } }),
-  })
-  const { buildPinnedView, PinnedSection } = module.__test
-  const items = [workspace('w-api', 'api', ['s1'])]
-  const sessions = { s1: { id: 's1', displayTitle: 'One', updatedAt: PIN_NOW, running: false } }
-  const later = { s1: { note: '', at: 5 } }
-  const model = buildPinnedView(['s1'], items, sessions, new Map(), [], PIN_NOW)
-  const tree = PinnedSection({ model, sessions, statuses: new Map(), archived: [], later, setLaterState() {}, openSession() {}, unpinSession() {} })
-  const unpark = nodes(tree).find((node) => node.props
-    && String(node.props.className).includes('dsws-pinned-bookmark')
-    && node.props['data-on'] === 'true')
-  assert.ok(unpark, 'the parked row carries an unpark control')
-  const bar = nodes(tree).find((node) => node.props
-    && String(node.props.className).includes('dsws-pinned-statusbar'))
-  assert.ok(bar.children.some((segment) => segment.children.some((child) => typeof child === 'string'
-    && child.includes('1 later'))), 'the bar counts the parked conversation')
-})
-
-test('the park toggle is injected into shipped rows and reflects its state', () => {
-  const { module } = loadClient()
-  const { syncParkActions } = module.__test
-  const toggled = []
-  const makeEl = (tag) => ({
-    tag,
-    attrs: {},
-    children: [],
-    listeners: {},
-    setAttribute(key, value) { this.attrs[key] = String(value) },
-    getAttribute(key) { return Object.prototype.hasOwnProperty.call(this.attrs, key) ? this.attrs[key] : null },
-    removeAttribute(key) { delete this.attrs[key] },
-    appendChild(child) { this.children.push(child) },
-    addEventListener(type, fn) { this.listeners[type] = fn },
-  })
-  const actions = makeEl('span')
-  const row = makeEl('div')
-  row.attrs['data-row-key'] = 'session:s1'
-  row.closest = () => null
-  row.querySelector = (selector) => {
-    if (selector === '[data-dsws-park]') {
-      return actions.children.find((child) => child.attrs['data-dsws-park'] !== undefined) ?? null
-    }
-    return selector.includes('_rowQuickActions') ? actions : null
-  }
-  const doc = { querySelectorAll: () => [row], createElement: makeEl }
-
-  syncParkActions(doc, {}, (id) => toggled.push(id))
-  const button = actions.children.find((child) => child.attrs['data-dsws-park'] !== undefined)
-  assert.ok(button, 'a park control is created inside the row actions')
-  assert.equal(button.attrs['data-session'], 's1')
-  assert.equal(button.attrs['data-on'], undefined, 'unparked rows carry no on-state')
-  assert.match(button.attrs.title, /later/i)
-
-  button.listeners.click({ preventDefault() {}, stopPropagation() {} })
-  assert.equal(toggled.join(','), 's1', 'clicking reports the session id')
-
-  syncParkActions(doc, { s1: { note: '', at: 1 } }, () => {})
-  assert.equal(button.attrs['data-on'], 'true', 'a parked row reflects the mark')
-  assert.equal(button.attrs['aria-pressed'], 'true')
-})
-
-test('a park mark alone mounts the section without any pins', () => {
-  const { registrations, module } = mountClient({
-    'dsh-workspace-status/later/v1': JSON.stringify({ s1: { note: '', at: 1 } }),
-  })
-  const tree = render(registrations[0].component, {
-    items: [workspace('w-api', 'api', ['s1'])],
-    pinned: [],
-    sessions: { s1: { id: 's1', displayTitle: 'One', updatedAt: PIN_NOW, running: false } },
-    statuses: {},
-  })
-  const section = nodes(tree).find((node) => node.type === module.__test.PinnedSection)
-  assert.ok(section, 'the section mounts for a park mark alone')
-  assert.equal(section.props.model.total, 0, 'nothing is pinned')
-  assert.equal(section.props.later.s1 === undefined, false, 'the mark reaches the section')
-})
-
 test('notification diff is silent on first sight and fires on waiting transitions', () => {
   const { module } = loadClient()
   const { notificationEvents, notificationContent } = module.__test
@@ -673,43 +563,6 @@ test('notification diff is silent on first sight and fires on waiting transition
   assert.match(content.title, /Book flights/)
   assert.match(content.body, /approval/i)
   assert.match(content.body, /travel/)
-})
-
-test('parked conversations advance state without emitting events', () => {
-  const { module } = loadClient()
-  const { notificationEvents } = module.__test
-  // Build the previous map inside the client realm so `instanceof Map` holds.
-  const idle = { id: 's1', title: 'One', pendingKind: null, running: false, completionUnread: false }
-  const seed = notificationEvents(new Map(), [idle])
-  const waiting = { ...idle, pendingKind: 'approval' }
-  const quiet = notificationEvents(seed.next, [waiting], new Set(['s1']))
-  assert.equal(quiet.events.length, 0, 'parked transitions stay silent')
-  assert.equal(quiet.next.get('s1').pendingKind, 'approval', 'state still advances')
-  const replay = notificationEvents(quiet.next, [waiting], new Set())
-  assert.equal(replay.events.length, 0, 'unparking cannot replay history')
-  const loud = notificationEvents(seed.next, [waiting], new Set())
-  assert.equal(loud.events.length, 1, 'the same transition notifies when not parked')
-})
-
-test('parked entries keep their note, skip unusable rows and queue oldest first', () => {
-  const { module } = loadClient()
-  const { buildLaterView } = module.__test
-  const sessions = {
-    s1: { id: 's1', displayTitle: 'Boot', updatedAt: PIN_NOW },
-    s2: { id: 's2', displayTitle: 'Later one', updatedAt: PIN_NOW },
-    s3: { id: 's3', displayTitle: 'Child', origin: 'subagent', updatedAt: PIN_NOW },
-  }
-  const later = {
-    s2: { note: 'after the reboot', at: 200 },
-    s1: { note: '', at: 100 },
-    s3: { note: 'ignored', at: 50 },
-    s4: { note: 'missing row', at: 10 },
-  }
-  const view = buildLaterView(later, sessions, new Map(), [], PIN_NOW)
-  assert.equal(view.count, 2)
-  assert.equal(view.entries.map((entry) => entry.id).join(','), 's1,s2')
-  assert.equal(view.entries[1].note, 'after the reboot')
-  assert.equal(buildLaterView(later, sessions, new Map(), ['s2'], PIN_NOW).count, 1, 'archived rows are skipped')
 })
 
 test('finished notifications fire once when a running pinned session stops unread', () => {
@@ -759,3 +612,375 @@ function pinneededItems() {
 function pinneededSessions() {
   return { s1: { id: 's1', displayTitle: 'One', updatedAt: PIN_NOW, running: true } }
 }
+
+const ACTIVE_NOW = Date.now()
+
+test('the active view lists running conversations across workspaces', () => {
+  const { module } = loadClient()
+  const { buildActiveView } = module.__test
+  const items = [
+    workspace('w-api', 'API', ['s1', 's2', 'idle']),
+    workspace('w-web', 'Web', ['s3']),
+  ]
+  const sessions = {
+    s1: { id: 's1', displayTitle: 'Fixing auth', updatedAt: ACTIVE_NOW - 60_000, running: true },
+    s2: { id: 's2', displayTitle: 'Deploying', updatedAt: ACTIVE_NOW, running: true },
+    s3: { id: 's3', displayTitle: 'Approve plan', updatedAt: ACTIVE_NOW - 5_000, running: true },
+    idle: { id: 'idle', displayTitle: 'Idle', updatedAt: ACTIVE_NOW, running: false },
+    gone: { id: 'gone', displayTitle: 'Archived', updatedAt: ACTIVE_NOW, running: true },
+  }
+  const statuses = new Map([
+    ['s1', { running: true }],
+    ['s2', { running: true }],
+    // Waiting work belongs to the pending rail, not this one.
+    ['s3', { running: true, pendingInteraction: { kind: 'approval' } }],
+    ['idle', { running: false }],
+    ['gone', { running: true }],
+  ])
+  const view = buildActiveView(items, sessions, statuses, ['gone'])
+  assert.equal(view.total, 2)
+  // Newest activity first.
+  assert.equal(view.entries.map((entry) => entry.id).join(','), 's2,s1')
+  assert.equal(view.entries[0].mark, 'ongoing')
+  assert.equal(view.entries[0].workspace, 'API')
+  assert.equal(view.entries[0].waiting, undefined)
+})
+
+test('a running subagent keeps its parent conversation in the active view', () => {
+  const { module } = loadClient()
+  const { buildActiveView } = module.__test
+  const items = [workspace('w-api', 'API', ['p'])]
+  const sessions = {
+    p: { id: 'p', displayTitle: 'Parent', updatedAt: ACTIVE_NOW, running: false },
+    c: { id: 'c', displayTitle: 'Researcher', updatedAt: 0, running: true, origin: 'subagent', parentId: 'p' },
+    d: { id: 'd', displayTitle: 'Tester', updatedAt: 0, running: false, origin: 'subagent', parentId: 'p' },
+  }
+  const statuses = new Map([['c', { running: true }]])
+  const view = buildActiveView(items, sessions, statuses, [])
+  assert.equal(view.total, 1, 'the subagent row is not a conversation row of its own')
+  assert.equal(view.entries[0].id, 'p')
+  assert.equal(view.entries[0].running, true)
+  assert.equal(view.entries[0].agents.length, 1)
+  assert.equal(view.entries[0].agents[0].title, 'Researcher')
+})
+
+test('an ungrouped running conversation still appears in the active view', () => {
+  const { module } = loadClient()
+  const { buildActiveView } = module.__test
+  const view = buildActiveView([], {
+    u: { id: 'u', displayTitle: 'Loose', updatedAt: ACTIVE_NOW, running: true },
+  }, new Map([['u', { running: true }]]), [])
+  assert.equal(view.total, 1)
+  assert.equal(view.entries[0].id, 'u')
+  assert.equal(view.entries[0].workspace, '')
+  assert.equal(view.entries[0].mark, 'ongoing')
+})
+
+test('the active view ignores an idle conversation and a stale blank row', () => {
+  const { module } = loadClient()
+  const { buildActiveView } = module.__test
+  const view = buildActiveView([workspace('w', 'W', ['a', 'b'])], {
+    a: { id: 'a', displayTitle: 'Idle', updatedAt: ACTIVE_NOW, running: false },
+    b: { id: 'b', displayTitle: '', updatedAt: ACTIVE_NOW, running: false, blank: true },
+  }, new Map([['a', { running: false }], ['b', { running: false }]]), [])
+  assert.equal(view.total, 0)
+})
+
+test('the active rail skips conversations already lifted into pinned', () => {
+  const { module } = loadClient()
+  const { buildActiveView } = module.__test
+  const items = [workspace('w-api', 'API', ['s1', 's3'])]
+  const sessions = {
+    s1: { id: 's1', displayTitle: 'Pinned live', updatedAt: ACTIVE_NOW, running: true },
+    s3: { id: 's3', displayTitle: 'Plain live', updatedAt: ACTIVE_NOW, running: true },
+  }
+  const statuses = new Map([
+    ['s1', { running: true }],
+    ['s3', { running: true }],
+  ])
+  const view = buildActiveView(items, sessions, statuses, [], ['s1'])
+  assert.equal(view.total, 1, 'the pinned row is already on screen')
+  assert.equal(view.entries[0].id, 's3')
+})
+
+test('the pending view collects approvals, plan reviews and questions oldest first', () => {
+  const { module } = loadClient()
+  const { buildPendingView } = module.__test
+  const items = [
+    workspace('w-api', 'API', ['a', 'b', 'c', 'run']),
+    workspace('w-web', 'Web', ['q']),
+  ]
+  const sessions = {
+    a: { id: 'a', displayTitle: 'Approve deploy', updatedAt: ACTIVE_NOW - 30 * 60_000, running: true },
+    b: { id: 'b', displayTitle: 'Review plan', updatedAt: ACTIVE_NOW - 20 * 60_000, running: false },
+    c: { id: 'c', displayTitle: 'Answer question', updatedAt: ACTIVE_NOW - 10 * 60_000, running: false },
+    q: { id: 'q', displayTitle: 'Pick a folder', updatedAt: ACTIVE_NOW - 5 * 60_000, running: false },
+    run: { id: 'run', displayTitle: 'Just running', updatedAt: ACTIVE_NOW, running: true },
+    gone: { id: 'gone', displayTitle: 'Archived waiting', updatedAt: ACTIVE_NOW, running: false },
+  }
+  const statuses = new Map([
+    ['a', { running: true, pendingInteraction: { kind: 'approval' } }],
+    ['b', { running: false, pendingInteraction: { kind: 'plan-review' } }],
+    ['c', { running: false, pendingInteraction: { kind: 'question' } }],
+    ['q', { running: false, pendingInteraction: {} }],
+    ['run', { running: true }],
+    ['gone', { running: false, pendingInteraction: { kind: 'approval' } }],
+  ])
+  const view = buildPendingView(items, sessions, statuses, ['gone'])
+  assert.equal(view.total, 4)
+  assert.equal(view.entries.map((entry) => entry.id).join(','), 'a,b,c,q')
+  assert.equal(view.entries[0].mark, 'warning')
+  assert.equal(view.entries[0].workspace, 'API')
+  assert.equal(view.entries[0].pendingKind, 'approval')
+  assert.equal(view.entries[3].pendingKind, 'default', 'an interaction without a kind still waits')
+  // A pinned approval still needs an answer, so it stays in this rail.
+  const pinnedView = buildPendingView(items, sessions, statuses, ['gone'])
+  assert.ok(pinnedView.entries.some((entry) => entry.id === 'a'))
+})
+
+test('the pending rail renders the reason and opens the conversation', () => {
+  const { module } = mountClient()
+  const { buildPendingView, RailSection } = module.__test
+  const model = buildPendingView(
+    [workspace('w-api', 'API', ['s1'])],
+    { s1: { id: 's1', displayTitle: 'Deploy', updatedAt: ACTIVE_NOW - 60_000, running: true } },
+    new Map([['s1', { running: true, pendingInteraction: { kind: 'approval' } }]]),
+    [],
+  )
+  const opened = []
+  const tree = RailSection({ kind: 'pending', model, openSession: (id) => opened.push(id) })
+  const row = nodes(tree).find((node) => String(node.props?.className ?? '').includes('dsws-rail-row'))
+  assert.ok(row, 'the waiting conversation gets a row')
+  assert.ok(nodes(row).some((node) => node.props?.['data-state'] === 'warning'), 'the row carries the amber dot')
+  const meta = nodes(row).find((node) => String(node.props?.className ?? '').includes('dsws-rail-meta'))
+  assert.match(meta.children.join(''), /Waiting for approval/)
+  assert.match(meta.children.join(''), /API/)
+  const header = nodes(tree).find((node) => node.props?.className === 'dsws-rail-header')
+  assert.equal(header.props['aria-label'], 'Conversations waiting for you')
+  row.props.onClick()
+  assert.deepEqual(opened, ['s1'])
+})
+
+test('the active section renders a row per live conversation and opens it', () => {
+  const { module } = mountClient()
+  const { buildActiveView, RailSection } = module.__test
+  const model = buildActiveView(
+    [workspace('w-api', 'API', ['s1', 's2'])],
+    {
+      s1: { id: 's1', displayTitle: 'Fixing auth', updatedAt: ACTIVE_NOW, running: true },
+      s2: { id: 's2', displayTitle: 'Deploying docs', updatedAt: ACTIVE_NOW - 60_000, running: true },
+    },
+    new Map([
+      ['s1', { running: true }],
+      ['s2', { running: true }],
+    ]),
+    [],
+  )
+  const opened = []
+  const tree = RailSection({ kind: 'active', model, openSession: (id) => opened.push(id) })
+  const rows = nodes(tree).filter((node) => String(node.props?.className ?? '').includes('dsws-rail-row'))
+  assert.equal(rows.length, 2)
+  assert.match(rows[0].props.title, /Fixing auth/)
+  assert.equal(rows[0].props.role, 'button')
+  const meta = nodes(rows[0]).find((node) => String(node.props?.className ?? '').includes('dsws-rail-meta'))
+  assert.match(meta.children.join(''), /API/)
+  rows[1].props.onClick()
+  assert.deepEqual(opened, ['s2'])
+})
+
+test('the active rail remembers its collapsed state and keeps its count', () => {
+  const { module } = mountClient({
+    'dsh-workspace-status/active-view/v1': JSON.stringify({ collapsed: true }),
+  })
+  const { buildActiveView, RailSection } = module.__test
+  const model = buildActiveView(
+    [workspace('w-api', 'API', ['s1'])],
+    { s1: { id: 's1', displayTitle: 'Still working', updatedAt: ACTIVE_NOW, running: true } },
+    new Map([['s1', { running: true }]]),
+    [],
+  )
+  const tree = RailSection({ kind: 'active', model, openSession() {} })
+  const rows = nodes(tree).filter((node) => String(node.props?.className ?? '').includes('dsws-rail-row'))
+  assert.equal(rows.length, 0, 'collapsed rows are hidden')
+  const header = nodes(tree).find((node) => node.props?.className === 'dsws-rail-header')
+  assert.equal(header.props['aria-expanded'], 'false')
+  assert.ok(nodes(tree).some((node) => node.props?.className === 'dsws-rail-count'))
+})
+
+test('a running conversation mounts the active rail without any pins', () => {
+  const { registrations, module } = mountClient()
+  const tree = render(registrations[0].component, {
+    items: [workspace('w-api', 'API', ['s1'])],
+    pinned: [],
+    sessions: { s1: { id: 's1', displayTitle: 'Live', updatedAt: ACTIVE_NOW, running: true } },
+    statuses: { s1: { running: true } },
+  })
+  const section = nodes(tree).find((node) => node.type === module.__test.RailSection
+    && node.props.kind === 'active')
+  assert.ok(section, 'the active rail mounts on its own')
+  assert.equal(section.props.model.total, 1)
+  const fallback = nodes(tree).find((node) => node.props?.['data-fallback'] === 'true')
+  assert.ok(fallback, 'the rail falls back inline when no portal host exists')
+  assert.ok(styleText(tree).includes('.dsws-rail-section'), 'the rail styling ships with the sheet')
+})
+
+const RECENT_NOW = Date.now()
+
+test('the recent view lists unread finishes inside the window, newest first', () => {
+  const { module } = loadClient()
+  const { buildRecentView } = module.__test
+  const items = [workspace('w-api', 'API', ['a', 'b', 'c', 'd', 'e'])]
+  const sessions = {
+    a: { id: 'a', displayTitle: 'Fresh', updatedAt: RECENT_NOW - 60_000, running: false },
+    b: { id: 'b', displayTitle: 'Older', updatedAt: RECENT_NOW - 10 * 60_000, running: false },
+    c: { id: 'c', displayTitle: 'Stale', updatedAt: RECENT_NOW - 2 * 60 * 60_000, running: false },
+    d: { id: 'd', displayTitle: 'Running', updatedAt: RECENT_NOW, running: true },
+    e: { id: 'e', displayTitle: 'Read', updatedAt: RECENT_NOW, running: false },
+  }
+  const statuses = new Map([
+    ['a', { completionUnread: true, running: false }],
+    ['b', { completionUnread: true, running: false }],
+    ['c', { completionUnread: true, running: false }],
+    ['d', { completionUnread: true, running: true }],
+    ['e', { completionUnread: false, running: false }],
+  ])
+  const view = buildRecentView(
+    items, sessions, statuses, [], [],
+    { running: new Set(), stoppedAt: new Map() }, RECENT_NOW,
+  )
+  assert.equal(view.total, 2)
+  assert.equal(view.entries.map((entry) => entry.id).join(','), 'a,b')
+})
+
+test('the recent view skips pinned, archived and waiting rows', () => {
+  const { module } = loadClient()
+  const { buildRecentView } = module.__test
+  const items = [workspace('w-api', 'API', ['s1', 's3', 's4', 's5'])]
+  const sessions = {
+    s1: { id: 's1', displayTitle: 'Pinned', updatedAt: RECENT_NOW, running: false },
+    s3: { id: 's3', displayTitle: 'Archived', updatedAt: RECENT_NOW, running: false },
+    s4: { id: 's4', displayTitle: 'Waiting', updatedAt: RECENT_NOW, running: true },
+    s5: { id: 's5', displayTitle: 'Plain', updatedAt: RECENT_NOW, running: false },
+  }
+  const statuses = new Map([
+    ['s1', { completionUnread: true, running: false }],
+    ['s3', { completionUnread: true, running: false }],
+    ['s4', { completionUnread: true, running: true, pendingInteraction: { kind: 'approval' } }],
+    ['s5', { completionUnread: true, running: false }],
+  ])
+  const view = buildRecentView(
+    items, sessions, statuses, ['s3'], ['s1'],
+    { running: new Set(), stoppedAt: new Map() }, RECENT_NOW,
+  )
+  assert.equal(view.total, 1)
+  assert.equal(view.entries[0].id, 's5')
+})
+
+test('a finished parent with a running subagent stays in the active rail', () => {
+  const { module } = loadClient()
+  const { buildRecentView } = module.__test
+  const items = [workspace('w-api', 'API', ['p'])]
+  const sessions = {
+    p: { id: 'p', displayTitle: 'Parent', updatedAt: RECENT_NOW, running: false },
+    c: { id: 'c', displayTitle: 'Child', updatedAt: 0, running: true, origin: 'subagent', parentId: 'p' },
+  }
+  const statuses = new Map([
+    ['p', { completionUnread: true, running: false }],
+    ['c', { running: true }],
+  ])
+  const view = buildRecentView(
+    items, sessions, statuses, [], [],
+    { running: new Set(), stoppedAt: new Map() }, RECENT_NOW,
+  )
+  assert.equal(view.total, 0, 'running child work is not a finished conversation')
+})
+
+test('a watched finish outlives an old prompt time and stamps the observed stop', () => {
+  const { module } = loadClient()
+  const { buildRecentView } = module.__test
+  const items = [workspace('w-api', 'API', ['s1'])]
+  const sessions = {
+    s1: { id: 's1', displayTitle: 'Long run', updatedAt: RECENT_NOW - 3 * 60 * 60_000, running: false },
+  }
+  const statuses = new Map([['s1', { completionUnread: true, running: false }]])
+  const watch = { running: new Set(), stoppedAt: new Map([['s1', RECENT_NOW - 60_000]]) }
+  const view = buildRecentView(items, sessions, statuses, [], [], watch, RECENT_NOW)
+  assert.equal(view.total, 1)
+  assert.equal(view.entries[0].finishedAt, RECENT_NOW - 60_000)
+})
+
+test('the recent rail renders a finished row with the green dot and opens it', () => {
+  const { module } = mountClient()
+  const { buildRecentView, RailSection } = module.__test
+  const model = buildRecentView(
+    [workspace('w-api', 'API', ['s1'])],
+    { s1: { id: 's1', displayTitle: 'Deploy', updatedAt: RECENT_NOW - 60_000, running: false } },
+    new Map([['s1', { completionUnread: true, running: false }]]),
+    [], [],
+    { running: new Set(), stoppedAt: new Map() },
+    RECENT_NOW,
+  )
+  const opened = []
+  const tree = RailSection({ kind: 'recent', model, openSession: (id) => opened.push(id) })
+  const row = nodes(tree).find((node) => String(node.props?.className ?? '').includes('dsws-rail-row'))
+  assert.ok(row, 'the finished conversation gets a row')
+  assert.ok(nodes(row).some((node) => node.props?.['data-state'] === 'done'), 'the row carries the done dot')
+  const meta = nodes(row).find((node) => String(node.props?.className ?? '').includes('dsws-rail-meta'))
+  assert.match(meta.children.join(''), /Finished/)
+  assert.match(meta.children.join(''), /API/)
+  row.props.onClick()
+  assert.deepEqual(opened, ['s1'])
+})
+
+test('the recently-done rail remembers its own collapsed state', () => {
+  const { module } = mountClient({
+    'dsh-workspace-status/recent-view/v1': JSON.stringify({ collapsed: true }),
+  })
+  const { buildRecentView, RailSection } = module.__test
+  const model = buildRecentView(
+    [workspace('w-api', 'API', ['s1'])],
+    { s1: { id: 's1', displayTitle: 'Done', updatedAt: RECENT_NOW - 60_000, running: false } },
+    new Map([['s1', { completionUnread: true, running: false }]]),
+    [], [],
+    { running: new Set(), stoppedAt: new Map() },
+    RECENT_NOW,
+  )
+  const tree = RailSection({ kind: 'recent', model, openSession() {} })
+  assert.equal(nodes(tree).filter((node) => String(node.props?.className ?? '').includes('dsws-rail-row')).length, 0)
+  const header = nodes(tree).find((node) => node.props?.className === 'dsws-rail-header')
+  assert.equal(header.props['aria-expanded'], 'false')
+  assert.equal(header.props['aria-label'], 'Recently finished conversations')
+})
+
+test('the rails render pending, then active, then recently done, then pinned', () => {
+  const { registrations, module } = mountClient()
+  const tree = render(registrations[0].component, {
+    items: [workspace('w-api', 'API', ['p0', 's1', 's2', 'p1'])],
+    pinned: ['p1'],
+    sessions: {
+      p0: { id: 'p0', displayTitle: 'Approve', updatedAt: RECENT_NOW - 60_000, running: true },
+      s1: { id: 's1', displayTitle: 'Live', updatedAt: RECENT_NOW, running: true },
+      s2: { id: 's2', displayTitle: 'Done', updatedAt: RECENT_NOW - 60_000, running: false },
+      p1: { id: 'p1', displayTitle: 'Pinned', updatedAt: RECENT_NOW, running: false },
+    },
+    statuses: {
+      p0: { running: true, pendingInteraction: { kind: 'approval' } },
+      s1: { running: true },
+      s2: { completionUnread: true, running: false },
+    },
+  })
+  const all = nodes(tree)
+  const indexOf = (kind) => all.findIndex((node) => node.type === module.__test.RailSection
+    && node.props.kind === kind)
+  const pendingIndex = indexOf('pending')
+  const activeIndex = indexOf('active')
+  const recentIndex = indexOf('recent')
+  const pinnedIndex = all.findIndex((node) => node.type === module.__test.PinnedSection)
+  assert.ok(pendingIndex >= 0, 'the pending rail renders')
+  assert.ok(activeIndex >= 0, 'the active rail renders')
+  assert.ok(recentIndex >= 0, 'the recently-done rail renders')
+  assert.ok(pinnedIndex >= 0, 'the pinned section renders')
+  assert.ok(pendingIndex < activeIndex, 'pending attention sits above active work')
+  assert.ok(activeIndex < recentIndex, 'active work sits above recently done')
+  assert.ok(recentIndex < pinnedIndex, 'recently done sits above the pinned set')
+})

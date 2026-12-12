@@ -1,16 +1,27 @@
 {
   "meta": {
     "title": "Workspace Status",
-    "description": "Marks each workspace in the sidebar while one of its sessions is waiting for you, running, or recently finished, and lifts pinned conversations into their own per-workspace section."
+    "description": "Marks each workspace in the sidebar while one of its sessions is waiting for you, running, or recently finished, lists pending, live and recently finished conversations in rails above the tree, and lifts pinned conversations into their own per-workspace section."
   },
   "activity.summary": "Workspace activity: {clauses} — {names}",
   "activity.waiting": "{n} waiting for you",
   "activity.running": "{n} running",
   "activity.done": "{n} recently finished",
-  "activity.later": "{n} later",
   "activity.unnamed": "Ungrouped",
   "activity.more": "and {n} more",
   "activity.listSeparator": ", ",
+  "active.title": "Active now",
+  "active.sectionAria": "Active conversations",
+  "active.untitled": "New conversation",
+  "active.agent": "agent",
+  "active.agents": "{n} agents",
+  "active.agentsOne": "{n} agent",
+  "active.agentNames": "Agents: {names}",
+  "pending.title": "Waiting for you",
+  "pending.sectionAria": "Conversations waiting for you",
+  "recent.title": "Recently done",
+  "recent.sectionAria": "Recently finished conversations",
+  "recent.finished": "Finished",
   "branch.from": "Branched from {title}",
   "branch.fromUnknown": "Branched from an earlier conversation",
   "pinned.title": "Pinned",
@@ -39,13 +50,5 @@
   "notify.waiting.title": "{title} needs you",
   "notify.waiting.body": "{reason} · {workspace}",
   "notify.finished.title": "{title} finished",
-  "notify.finished.body": "Finished and not opened yet · {workspace}",
-  "later.title": "Later",
-  "later.mark": "Mark for later",
-  "later.markAria": "Mark {title} for later",
-  "later.unmark": "Stop deferring",
-  "later.unmarkAria": "Stop deferring {title}",
-  "later.note": "Why later? e.g. waiting for reboot",
-  "later.groupAria": "Conversations parked for later",
-  "later.noteFallback": "No note"
+  "notify.finished.body": "Finished and not opened yet · {workspace}"
 }

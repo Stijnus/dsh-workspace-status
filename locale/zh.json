@@ -1,16 +1,27 @@
 {
   "meta": {
     "title": "工作区状态",
-    "description": "侧边栏里，某个工作区有会话等待你处理、正在运行或刚刚完成时，在该工作区行上显示状态标记；已置顶的会话则集中显示在按工作区分组的置顶区。"
+    "description": "在侧边栏工作区行上显示等待、运行与刚刚完成状态，用「等待你处理」「当前活动」与「最近完成」区列出相应会话，并把已置顶会话集中到按工作区分组的置顶区。"
   },
   "activity.summary": "工作区状态：{clauses} — {names}",
   "activity.waiting": "{n} 个等待你处理",
   "activity.running": "{n} 个运行中",
   "activity.done": "{n} 个刚刚完成",
-  "activity.later": "{n} 个稍后处理",
   "activity.unnamed": "未分组",
   "activity.more": "等 {n} 个",
   "activity.listSeparator": "、",
+  "active.title": "当前活动",
+  "active.sectionAria": "正在进行的会话",
+  "active.untitled": "新会话",
+  "active.agent": "代理",
+  "active.agents": "{n} 个代理",
+  "active.agentsOne": "{n} 个代理",
+  "active.agentNames": "代理：{names}",
+  "pending.title": "等待你处理",
+  "pending.sectionAria": "等待你处理的会话",
+  "recent.title": "最近完成",
+  "recent.sectionAria": "最近完成的会话",
+  "recent.finished": "已完成",
   "branch.from": "分支自 {title}",
   "branch.fromUnknown": "分支自更早的会话",
   "pinned.title": "已置顶",
@@ -39,13 +50,5 @@
   "notify.waiting.title": "{title} 需要你",
   "notify.waiting.body": "{reason} · {workspace}",
   "notify.finished.title": "{title} 已完成",
-  "notify.finished.body": "已完成且尚未打开 · {workspace}",
-  "later.title": "稍后处理",
-  "later.mark": "标记为稍后处理",
-  "later.markAria": "将 {title} 标记为稍后处理",
-  "later.unmark": "取消稍后处理",
-  "later.unmarkAria": "取消 {title} 的稍后处理",
-  "later.note": "为什么稍后？例如：等待重启",
-  "later.groupAria": "已推迟到稍后处理的会话",
-  "later.noteFallback": "无备注"
+  "notify.finished.body": "已完成且尚未打开 · {workspace}"
 }

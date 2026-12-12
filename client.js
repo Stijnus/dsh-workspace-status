@@ -1,7 +1,7 @@
 /**
  * Browser half of workspace-status.
  *
- * Two surfaces, one plugin:
+ * Five surfaces, one plugin:
  *
  * 1. **Workspace-row status marks.** The sidebar draws a status dot on every
  *    Session row but nothing on the Workspace (folder) row above it, so a
@@ -10,7 +10,24 @@
  *    a stylesheet aimed at the row the browser already renders
  *    (`data-row-key="workspace:<id>"`), drawn as its trailing pseudo-element.
  *
- * 2. **Pinned section.** Conversations pinned through the shipped pin action
+ * 2. **Waiting-for-you rail.** Every conversation with a pending interaction —
+ *    an approval, a plan review, a question, or any other wait — is listed at
+ *    the top, longest wait first, with its reason, Workspace and relative time.
+ *    Pinned conversations are included here too: attention outranks access.
+ *
+ * 3. **Active now rail.** Every conversation with a running turn or a running
+ *    subagent is flattened into one section above the browsing region,
+ *    regardless of which Workspace groups are collapsed and without pinning
+ *    anything. A row names the conversation, its Workspace, its running agents
+ *    and how long it has been live; clicking it opens that conversation.
+ *
+ * 4. **Recently done rail.** Turns that finished unread inside the one-hour
+ *    notice window are listed under Active now, newest finish first, with the
+ *    green done dot, title, Workspace and relative finish time. Opening a row
+ *    clears it. A finish this mount watched carries the observed stop time, so
+ *    a long-running turn is not dated by its last prompt.
+ *
+ * 5. **Pinned section.** Conversations pinned through the shipped pin action
  *    are lifted out of the regular workspace groups into a dedicated section
  *    above the browsing region, grouped per Workspace with the same header
  *    treatment. The section is rendered through a portal into a container
@@ -18,6 +35,10 @@
  *    the official list with generated `display:none` rules. Pin state is the
  *    registry-global `pinnedSessionIds` feed, so it persists across restarts and
  *    unpinning updates both surfaces immediately.
+ *
+ * The waiting, active, recently-done and pinned sections share one portal
+ * container, drawn in that order; none of them touches the native tree's
+ * grouping.
  *
  * The footer entry stays the mount: it publishes the stylesheet, the hidden
  * description of workspace activity, and the portal host.
@@ -69,17 +90,18 @@ window.__ModuleLoader__.load({
     /** Attribute marking the portal container inserted above the browser. */
     const SECTION_ATTR = 'data-dsws-pinned'
 
-    /** Attribute marking the park toggle this plugin injects into a shipped row. */
-    const PARK_ATTR = 'data-dsws-park'
-
     /** Browser-local collapse memory for the pinned section. */
     const VIEW_STORE_KEY = 'dsh-workspace-status/pinned-view/v1'
 
+    /** Browser-local collapse memory for each rail, keyed by kind. */
+    const RAIL_VIEW_KEYS = {
+      pending: 'dsh-workspace-status/pending-view/v1',
+      active: 'dsh-workspace-status/active-view/v1',
+      recent: 'dsh-workspace-status/recent-view/v1',
+    }
+
     /** Browser-local preference store for pinned-conversation notifications. */
     const NOTIFY_STORE_KEY = 'dsh-workspace-status/notifications/v1'
-
-    /** Browser-local "work on this later" marks, keyed by Session id. */
-    const LATER_STORE_KEY = 'dsh-workspace-status/later/v1'
 
     /** The renderer's Notification constructor, when the platform has one. */
     const NOTIFICATION_API = typeof Notification === 'undefined' ? undefined : Notification
@@ -114,10 +136,21 @@ window.__ModuleLoader__.load({
         'activity.waiting': '{n} waiting for you',
         'activity.running': '{n} running',
         'activity.done': '{n} recently finished',
-        'activity.later': '{n} later',
         'activity.unnamed': 'Ungrouped',
         'activity.more': 'and {n} more',
         'activity.listSeparator': ', ',
+        'active.title': 'Active now',
+        'active.sectionAria': 'Active conversations',
+        'active.untitled': 'New conversation',
+        'active.agent': 'agent',
+        'active.agents': '{n} agents',
+        'active.agentsOne': '{n} agent',
+        'active.agentNames': 'Agents: {names}',
+        'pending.title': 'Waiting for you',
+        'pending.sectionAria': 'Conversations waiting for you',
+        'recent.title': 'Recently done',
+        'recent.sectionAria': 'Recently finished conversations',
+        'recent.finished': 'Finished',
         'branch.from': 'Branched from {title}',
         'branch.fromUnknown': 'Branched from an earlier conversation',
         'pinned.title': 'Pinned',
@@ -148,14 +181,6 @@ window.__ModuleLoader__.load({
         'notify.finished.title': '{title} finished',
         'notify.finished.body': 'Finished and not opened yet · {workspace}',
         'notify.dismiss': 'Dismiss',
-        'later.title': 'Later',
-        'later.mark': 'Mark for later',
-        'later.markAria': 'Mark {title} for later',
-        'later.unmark': 'Stop deferring',
-        'later.unmarkAria': 'Stop deferring {title}',
-        'later.note': 'Why later? e.g. waiting for reboot',
-        'later.groupAria': 'Conversations parked for later',
-        'later.noteFallback': 'No note',
         'star.suite': 'Star the suite',
       },
       zh: {
@@ -163,10 +188,21 @@ window.__ModuleLoader__.load({
         'activity.waiting': '{n} 个等待你处理',
         'activity.running': '{n} 个运行中',
         'activity.done': '{n} 个刚刚完成',
-        'activity.later': '{n} 个稍后处理',
         'activity.unnamed': '未分组',
         'activity.more': '等 {n} 个',
         'activity.listSeparator': '、',
+        'active.title': '当前活动',
+        'active.sectionAria': '正在进行的会话',
+        'active.untitled': '新会话',
+        'active.agent': '代理',
+        'active.agents': '{n} 个代理',
+        'active.agentsOne': '{n} 个代理',
+        'active.agentNames': '代理：{names}',
+        'pending.title': '等待你处理',
+        'pending.sectionAria': '等待你处理的会话',
+        'recent.title': '最近完成',
+        'recent.sectionAria': '最近完成的会话',
+        'recent.finished': '已完成',
         'branch.from': '分支自 {title}',
         'branch.fromUnknown': '分支自更早的会话',
         'pinned.title': '已置顶',
@@ -197,14 +233,6 @@ window.__ModuleLoader__.load({
         'notify.finished.title': '{title} 已完成',
         'notify.finished.body': '已完成且尚未打开 · {workspace}',
         'notify.dismiss': '关闭',
-        'later.title': '稍后处理',
-        'later.mark': '标记为稍后处理',
-        'later.markAria': '将 {title} 标记为稍后处理',
-        'later.unmark': '取消稍后处理',
-        'later.unmarkAria': '取消 {title} 的稍后处理',
-        'later.note': '为什么稍后？例如：等待重启',
-        'later.groupAria': '已推迟到稍后处理的会话',
-        'later.noteFallback': '无备注',
         'star.suite': '为插件套件点星',
       },
     }
@@ -320,19 +348,6 @@ window.__ModuleLoader__.load({
       }, h('path', { d: BELL_PATH, fill: 'currentColor' }))
     }
 
-    /** Render the later bookmark; `filled` marks a parked Session. */
-    function bookmarkIcon(filled) {
-      return h('svg', {
-        width: 13, height: 13, viewBox: '0 0 24 24', 'aria-hidden': 'true', focusable: 'false',
-      }, h('path', {
-        d: 'M7 3.75h10a1.25 1.25 0 0 1 1.25 1.25v16.1a.4.4 0 0 1-.62.33L12 17.3l-5.63 4.13a.4.4 0 0 1-.62-.33V5A1.25 1.25 0 0 1 7 3.75Z',
-        fill: filled ? 'currentColor' : 'none',
-        stroke: 'currentColor',
-        'stroke-width': filled ? 0 : 1.6,
-        'stroke-linejoin': 'round',
-      }))
-    }
-
     /** Render the sound toggle glyph. */
     function volumeIcon() {
       return h('svg', {
@@ -407,6 +422,36 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * The pending-interaction kind a Session reports, normalized for both the
+     * status mark and the active rail. `null` means nothing is pending; an
+     * interaction without a kind is still pending, so it reads as `default`.
+     * @param status - one Session's UI status, when the feed knows it.
+     * @returns the kind string, `default`, or null.
+     */
+    function pendingKindOf(status) {
+      const interaction = status?.pendingInteraction
+      if (interaction === undefined || interaction === null) return null
+      return typeof interaction.kind === 'string' && interaction.kind !== '' ? interaction.kind : 'default'
+    }
+
+    /** Dictionary key for one pending-interaction kind. */
+    function pendingReasonKey(kind) {
+      if (kind === 'approval') return 'notify.waitingReason.approval'
+      if (kind === 'plan-review') return 'notify.waitingReason.planReview'
+      if (kind === 'question') return 'notify.waitingReason.question'
+      return 'notify.waitingReason.default'
+    }
+
+    /** One Session's title, with the caller's fallback for an unnamed row. */
+    function sessionTitle(row, fallbackKey) {
+      if (row !== null && typeof row === 'object') {
+        if (typeof row.displayTitle === 'string' && row.displayTitle !== '') return row.displayTitle
+        if (typeof row.title === 'string' && row.title !== '') return row.title
+      }
+      return message(fallbackKey)
+    }
+
+    /**
      * One Session's live mark, matching the shipped row precedence.
      * @param sessionId - Session to classify.
      * @param row - its summary.
@@ -417,12 +462,7 @@ window.__ModuleLoader__.load({
      */
     function sessionFacts(sessionId, row, statuses, children, sessions) {
       const status = statuses?.get?.(sessionId)
-      const interaction = status?.pendingInteraction
-      const pendingKind = interaction !== undefined && interaction !== null
-        ? typeof interaction.kind === 'string' && interaction.kind !== ''
-          ? interaction.kind
-          : 'default'
-        : null
+      const pendingKind = pendingKindOf(status)
       const running = status?.running === true
         || (status?.running === undefined && row?.running === true)
         || runsChild(sessionId, children, sessions, statuses)
@@ -766,6 +806,256 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * The shared scope every rail reads: Workspace ownership and titles, the
+     * status map, subagent children, and the sessions already visible in the
+     * pinned section.
+     */
+    function railScope(items, byId, statuses, archivedSessionIds, pinnedSessionIds) {
+      const sessions = byId !== null && typeof byId === 'object' ? byId : {}
+      const statusMap = statuses !== null && typeof statuses?.get === 'function' ? statuses : undefined
+      const titles = new Map()
+      const ownerOf = new Map()
+      for (const workspace of Array.isArray(items) ? items : []) {
+        if (workspace === null || typeof workspace !== 'object') continue
+        const key = typeof workspace.workspaceId === 'string' ? workspace.workspaceId : ''
+        titles.set(key, typeof workspace.title === 'string' ? workspace.title : '')
+        for (const sessionId of Array.isArray(workspace.sessionIds) ? workspace.sessionIds : []) {
+          ownerOf.set(sessionId, key)
+        }
+      }
+      const lifted = new Set(Array.isArray(pinnedSessionIds) ? pinnedSessionIds : [])
+      return {
+        sessions,
+        statusMap,
+        children: childMap(sessions),
+        titles,
+        ownerOf,
+        archived: new Set(Array.isArray(archivedSessionIds) ? archivedSessionIds : []),
+        lifted,
+      }
+    }
+
+    /**
+     * Whether a Session can appear in a rail at all: a real conversation that
+     * is not archived and not already lifted into Pinned.
+     */
+    function railEligible(scope, sessionId) {
+      const row = scope.sessions[sessionId]
+      if (row === null || row === undefined) return false
+      if (row.origin === 'subagent') return false
+      if (scope.archived.has(sessionId)) return false
+      if (scope.lifted.has(sessionId)) return false
+      return true
+    }
+
+    /**
+     * Conversations that are live right now, across every Workspace.
+     *
+     * The sidebar only shows a status dot on the row of an expanded Workspace,
+     * so a collapsed group — or a long list scrolled past — hides that an agent
+     * is still working or that an approval is pending. This projection flattens
+     * those conversations into one rail that does not depend on any group being
+     * open: waiting first, then running, newest activity first inside a state.
+     *
+     * A parent whose own turn settled but whose subagent is still running stays
+     * listed; subagent rows themselves are not Workspace members and never get
+     * a row of their own. Archived Sessions are skipped like everywhere else,
+     * and a blank Conversation that starts running is titled for the rail
+     * rather than dropped.
+     *
+     * Conversations already lifted into the pinned section are skipped: those
+     * rows are visible directly below the rail with their own live mark, so
+     * repeating them here would show one conversation twice. Conversations
+     * waiting on you belong to the pending rail, not this one.
+     *
+     * @param items - Workspace rows from the Workspace snapshot.
+     * @param byId - Session summaries keyed by id.
+     * @param statuses - Session UI status map (running / pendingInteraction).
+     * @param archivedSessionIds - registry-global archive set.
+     * @param pinnedSessionIds - registry-global pin set, already on screen.
+     * @returns live entries, their ids, and their count.
+     */
+    function buildActiveView(items, byId, statuses, archivedSessionIds, pinnedSessionIds) {
+      const scope = railScope(items, byId, statuses, archivedSessionIds, pinnedSessionIds)
+      const entries = []
+      for (const sessionId of Object.keys(scope.sessions)) {
+        if (!railEligible(scope, sessionId)) continue
+        const row = scope.sessions[sessionId]
+        const status = scope.statusMap?.get?.(sessionId)
+        if (pendingKindOf(status) !== null) continue
+        const running = status?.running === true
+          || (status?.running === undefined && row.running === true)
+
+        const agents = []
+        for (const childId of scope.children.get(sessionId) ?? []) {
+          const child = scope.sessions[childId]
+          if (child === null || child === undefined) continue
+          const childStatus = scope.statusMap?.get?.(childId)
+          const childRunning = childStatus?.running === undefined
+            ? child.running === true
+            : childStatus.running === true
+          if (childRunning) agents.push({ id: childId, title: sessionTitle(child, 'active.agent') })
+        }
+
+        // A settled parent turn with a running subagent is still live work, so
+        // the conversation stays in the rail until the last child stops.
+        if (!running && agents.length === 0) continue
+
+        const workspaceKey = scope.ownerOf.has(sessionId) ? scope.ownerOf.get(sessionId) : ''
+        const updatedAt = typeof row.updatedAt === 'number' && Number.isFinite(row.updatedAt)
+          ? row.updatedAt
+          : 0
+        entries.push({
+          id: sessionId,
+          title: sessionTitle(row, 'active.untitled'),
+          workspace: scope.titles.get(workspaceKey) ?? '',
+          key: workspaceKey,
+          running: true,
+          mark: 'ongoing',
+          agents,
+          stamp: updatedAt,
+          updatedAt,
+          current: (row.retainedBy?.mainView ?? 0) > 0,
+        })
+      }
+
+      // The most recently active conversation leads; then the id keeps the
+      // order stable across renders.
+      entries.sort((left, right) => {
+        if (right.updatedAt !== left.updatedAt) return right.updatedAt - left.updatedAt
+        return left.id < right.id ? -1 : left.id > right.id ? 1 : 0
+      })
+
+      return { entries, ids: entries.map((entry) => entry.id), total: entries.length }
+    }
+
+    /**
+     * Conversations waiting on you: an approval, a plan review, a question, or
+     * any other pending interaction the host reports. This is the most urgent
+     * rail, so it shows in every workspace regardless of which groups are open
+     * and regardless of pinning — a pinned approval still needs your answer.
+     *
+     * Waiting longest leads: the oldest activity stamp comes first, with the
+     * host's pending kind shown as the reason. A running turn that is blocked
+     * on the interaction belongs here, not to the active rail.
+     *
+     * @param items - Workspace rows from the Workspace snapshot.
+     * @param byId - Session summaries keyed by id.
+     * @param statuses - Session UI status map (running / pendingInteraction).
+     * @param archivedSessionIds - registry-global archive set.
+     * @returns pending entries, oldest first, and their ids.
+     */
+    function buildPendingView(items, byId, statuses, archivedSessionIds) {
+      const scope = railScope(items, byId, statuses, archivedSessionIds, [])
+      const entries = []
+      for (const sessionId of Object.keys(scope.sessions)) {
+        const row = scope.sessions[sessionId]
+        if (row === null || row === undefined) continue
+        if (row.origin === 'subagent') continue
+        if (scope.archived.has(sessionId)) continue
+        const status = scope.statusMap?.get?.(sessionId)
+        const pendingKind = pendingKindOf(status)
+        if (pendingKind === null) continue
+        const updatedAt = typeof row.updatedAt === 'number' && Number.isFinite(row.updatedAt)
+          ? row.updatedAt
+          : 0
+        const workspaceKey = scope.ownerOf.has(sessionId) ? scope.ownerOf.get(sessionId) : ''
+        entries.push({
+          id: sessionId,
+          title: sessionTitle(row, 'active.untitled'),
+          workspace: scope.titles.get(workspaceKey) ?? '',
+          key: workspaceKey,
+          pendingKind,
+          mark: 'warning',
+          stamp: updatedAt,
+          updatedAt,
+          current: (row.retainedBy?.mainView ?? 0) > 0,
+        })
+      }
+
+      // Waiting longest leads; a Session without a usable stamp sinks rather
+      // than jumping the queue.
+      const rank = (entry) => (entry.updatedAt > 0 ? entry.updatedAt : Number.MAX_SAFE_INTEGER)
+      entries.sort((left, right) => {
+        if (rank(left) !== rank(right)) return rank(left) - rank(right)
+        return left.id < right.id ? -1 : left.id > right.id ? 1 : 0
+      })
+      return { entries, ids: entries.map((entry) => entry.id), total: entries.length }
+    }
+
+    /**
+     * Conversations finished recently and not opened since, across every
+     * Workspace. This is the catch-up rail: a turn that ends while you are
+     * elsewhere would otherwise leave only a green dot on a folder row, and the
+     * conversation itself would be buried in a collapsed group.
+     *
+     * The window matches the finished mark: one hour. A Session watched
+     * finishing is stamped with the stop time this mount observed; one that
+     * finished while the app was closed falls back to its last update time.
+     * Running and waiting conversations belong to their own rails, and rows
+     * already lifted into Pinned stay there.
+     *
+     * @param items - Workspace rows from the Workspace snapshot.
+     * @param byId - Session summaries keyed by id.
+     * @param statuses - Session UI status map (running / pendingInteraction / completionUnread).
+     * @param archivedSessionIds - registry-global archive set.
+     * @param pinnedSessionIds - registry-global pin set, already on screen.
+     * @param watch - this mount's running/stopped observations.
+     * @param now - render-time clock, epoch milliseconds.
+     * @returns finished entries, newest finish first, and their ids.
+     */
+    function buildRecentView(items, byId, statuses, archivedSessionIds, pinnedSessionIds, watch, now) {
+      const scope = railScope(items, byId, statuses, archivedSessionIds, pinnedSessionIds)
+      const stoppedAt = watch !== null && typeof watch === 'object' ? watch.stoppedAt : undefined
+      const entries = []
+      for (const sessionId of Object.keys(scope.sessions)) {
+        if (!railEligible(scope, sessionId)) continue
+        const row = scope.sessions[sessionId]
+        const status = scope.statusMap?.get?.(sessionId)
+        if (status?.completionUnread !== true) continue
+        if (pendingKindOf(status) !== null) continue
+        const running = status?.running === true
+          || (status?.running === undefined && row.running === true)
+        // A settled parent with a running subagent is still live work and
+        // belongs to the Active rail, not the catch-up rail.
+        if (running || runsChild(sessionId, scope.children, scope.sessions, scope.statusMap)) continue
+
+        const observed = typeof stoppedAt?.get === 'function' ? stoppedAt.get(sessionId) : undefined
+        const stopped = typeof observed === 'number' && Number.isFinite(observed) ? observed : 0
+        const updatedAt = typeof row.updatedAt === 'number' && Number.isFinite(row.updatedAt)
+          ? row.updatedAt
+          : 0
+        const fresh = isFresh(updatedAt, now)
+          || (stopped > 0 && now - stopped <= FINISHED_WINDOW_MS)
+        if (!fresh) continue
+        const finishedAt = stopped > 0 ? stopped : updatedAt
+        if (finishedAt <= 0) continue
+
+        const workspaceKey = scope.ownerOf.has(sessionId) ? scope.ownerOf.get(sessionId) : ''
+        entries.push({
+          id: sessionId,
+          title: sessionTitle(row, 'active.untitled'),
+          workspace: scope.titles.get(workspaceKey) ?? '',
+          key: workspaceKey,
+          mark: 'done',
+          stamp: finishedAt,
+          finishedAt,
+          updatedAt,
+          current: (row.retainedBy?.mainView ?? 0) > 0,
+        })
+      }
+
+      // The most recent finish leads; a stop watched by this mount outranks the
+      // last-update fallback because it is the better finish time.
+      entries.sort((left, right) => {
+        if (right.finishedAt !== left.finishedAt) return right.finishedAt - left.finishedAt
+        if (right.updatedAt !== left.updatedAt) return right.updatedAt - left.updatedAt
+        return left.id < right.id ? -1 : left.id > right.id ? 1 : 0
+      })
+      return { entries, ids: entries.map((entry) => entry.id), total: entries.length }
+    }
+
+    /**
      * Hide the pinned rows inside the official browser list.
      *
      * Search-result rows carry no `data-row-key`, so their occurrence stays
@@ -888,56 +1178,56 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Put the park toggle on every shipped session row.
-     *
-     * The shipped tree owns its rows, so the control is injected beside the
-     * other row actions and re-applied after the list commits. It is additive:
-     * a row keeps its own click behaviour, and the pinned section's own rows
-     * already carry a bookmark, so they are skipped.
-     * @param doc - document that owns the sidebar.
-     * @param later - current park marks.
-     * @param onToggle - receives the session id when the control is used.
+     * Stylesheet shared by both rails. It reuses the shipped row geometry (32px
+     * rows, the same radii and theme tokens) and the pinned section's status
+     * dot, so the rails read as one sidebar surface. Only the header glyph
+     * differs: a spinning ring for live work, a green dot for a finish.
      */
-    function syncParkActions(doc, later, onToggle) {
-      if (doc === null || doc === undefined || typeof doc.querySelectorAll !== 'function') return
-      let rows
-      try {
-        rows = doc.querySelectorAll('[data-row-key^="session:"]')
-      } catch {
-        return
-      }
-      for (const row of rows) {
-        if (typeof row.closest === 'function' && row.closest(`[${SECTION_ATTR}]`) !== null) continue
-        const key = row.getAttribute('data-row-key') ?? ''
-        if (!key.startsWith('session:')) continue
-        const sessionId = key.slice('session:'.length)
-        if (sessionId === '') continue
-        const parked = hasLater(later, sessionId)
-        let button = row.querySelector(`[${PARK_ATTR}]`)
-        if (button === null) {
-          button = doc.createElement('button')
-          button.setAttribute(PARK_ATTR, '')
-          button.setAttribute('type', 'button')
-          button.className = 'dsws-park'
-          button.addEventListener('click', (event) => {
-            event.preventDefault()
-            event.stopPropagation()
-            const id = button.getAttribute('data-session') ?? ''
-            if (typeof onToggle === 'function') onToggle(id)
-          })
-          const actions = row.querySelector('[class*="_rowQuickActions"]')
-          ;(actions === null ? row : actions).appendChild(button)
-        }
-        button.setAttribute('data-session', sessionId)
-        button.setAttribute('title', parked ? message('later.unmark') : message('later.mark'))
-        button.setAttribute('aria-label', parked
-          ? message('later.unmarkAria', { title: message('later.mark') })
-          : message('later.markAria', { title: message('later.mark') }))
-        button.setAttribute('aria-pressed', String(parked))
-        if (parked) button.setAttribute('data-on', 'true')
-        else button.removeAttribute('data-on')
-      }
-    }
+    const RAIL_CSS = [
+      '.dsws-rail-section{flex:none;box-sizing:border-box;max-height:min(25vh,200px);overflow-y:auto;',
+      'overflow-x:hidden;margin:0;padding:0 2px 2px;overscroll-behavior:contain;',
+      '--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);',
+      '--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2)}',
+      '.dsws-rail-section[data-kind="recent"]{max-height:min(20vh,160px)}',
+      '.dsws-rail-headerrow{display:flex;align-items:center;gap:2px;margin:0;padding:0 2px 0 0}',
+      '.dsws-rail-header{display:flex;align-items:center;gap:6px;box-sizing:border-box;width:100%;height:30px;',
+      'margin:0;padding:0 8px;border:0;border-radius:var(--dsw-radius-md);background:none;',
+      'color:var(--dsw-alias-label-tertiary);font:inherit;font-size:13px;line-height:18px;font-weight:500;',
+      'cursor:pointer;text-align:left;user-select:none}',
+      '.dsws-rail-header:hover{background:var(--dsw-alias-interactive-bg-hover)}',
+      '.dsws-rail-header:focus-visible,.dsws-rail-row:focus-visible{',
+      'outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));',
+      'outline-offset:-2px}',
+      '.dsws-rail-glyph{flex:none;width:14px;height:14px;display:inline-flex;align-items:center;justify-content:center}',
+      '.dsws-rail-glyph[data-kind="active"]::before{content:"";width:10px;height:10px;',
+      'background-color:var(--dsw-static-deepseek-450);',
+      `-webkit-mask-image:${RING};mask-image:${RING};-webkit-mask-size:100% 100%;mask-size:100% 100%;`,
+      '-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;animation:dsws-spin 1.5s linear infinite}',
+      '.dsws-rail-glyph[data-kind="pending"]::before{content:"";width:6px;height:6px;border-radius:50%;',
+      'background:var(--dsw-alias-state-warn-primary);',
+      'box-shadow:0 0 0 2px color-mix(in srgb, var(--dsw-alias-state-warn-primary) 16%, transparent)}',
+      '.dsws-rail-glyph[data-kind="recent"]::before{content:"";width:6px;height:6px;border-radius:50%;',
+      'background:var(--dsw-alias-state-success-primary);',
+      'box-shadow:0 0 0 2px color-mix(in srgb, var(--dsw-alias-state-success-primary) 14%, transparent)}',
+      '.dsws-rail-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '.dsws-rail-count{flex:none;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:17px;',
+      'font-variant-numeric:tabular-nums;font-weight:400}',
+      '.dsws-rail-chevron{flex:none;width:12px;height:12px;display:inline-flex;align-items:center;',
+      'justify-content:center;color:var(--dsw-alias-label-tertiary);transform:rotate(0deg);',
+      'transition:transform .15s ease}',
+      '.dsws-rail-chevron[data-open="true"]{transform:rotate(90deg)}',
+      '.dsws-rail-row{display:flex;align-items:center;gap:4px;box-sizing:border-box;width:100%;',
+      'min-height:32px;margin:0;padding:3px 6px 3px 8px;border:0;border-radius:var(--dsw-radius-md);background:none;',
+      'color:var(--dsw-alias-label-primary);font:inherit;font-size:14px;line-height:20px;cursor:pointer;',
+      'text-align:left;user-select:none}',
+      '.dsws-rail-row:hover{background:var(--dsw-alias-interactive-bg-hover)}',
+      '.dsws-rail-row[data-current="true"]{background:var(--dsw-alias-interactive-bg-hover)}',
+      '.dsws-rail-text{flex:1;min-width:0;display:flex;flex-direction:column}',
+      '.dsws-rail-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '.dsws-rail-meta{color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:15px;',
+      'overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '@media (prefers-reduced-motion:reduce){.dsws-rail-glyph[data-kind="active"]::before{animation:none;opacity:.7}}',
+    ].join('')
 
     /**
      * Static stylesheet for the pinned section. Geometry mirrors the shipped
@@ -946,13 +1236,17 @@ window.__ModuleLoader__.load({
      */
     const PINNED_CSS = [
       '@keyframes dsws-spin{to{transform:rotate(360deg)}}',
-      '.dsws-pinned{flex:none;box-sizing:border-box;max-height:min(40vh,320px);overflow-y:auto;overflow-x:hidden;',
-      'margin:0 0 6px;padding:0 2px 2px;overscroll-behavior:contain;',
+      '.dsws-pinned{flex:none;box-sizing:border-box;display:flex;flex-direction:column;gap:2px;',
+      'margin:0 0 6px;padding:0;min-height:0}',
+      '.dsws-pinned[data-rail="true"],.dsws-pinned:empty{display:none}',
+      '.dsws-pinned-inner{flex:none;box-sizing:border-box;max-height:min(40vh,320px);overflow-y:auto;',
+      'overflow-x:hidden;margin:0;padding:0 2px 2px;overscroll-behavior:contain;',
       '--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);',
       '--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2)}',
-      '.dsws-pinned[data-rail="true"],.dsws-pinned:empty{display:none}',
-      '.dsws-pinned-fallback{max-height:min(30vh,220px);margin:0 0 4px;padding-top:4px;',
+      '.dsws-pinned-fallback{max-height:min(30vh,220px);overflow-y:auto;margin:0 0 4px;padding-top:4px;',
       'border-top:0.5px solid var(--dsw-alias-border-l2)}',
+      '.dsws-pinned-fallback .dsws-rail-section,.dsws-pinned-fallback .dsws-pinned-inner{',
+      'max-height:none;overflow:visible}',
       '.dsws-pinned-headerrow{display:flex;align-items:center;gap:2px;margin:0;padding:0 2px 0 0}',
       '.dsws-pinned-header{display:flex;align-items:center;gap:6px;box-sizing:border-box;flex:1;min-width:0;height:30px;',
       'margin:0;padding:0 8px;border:0;border-radius:var(--dsw-radius-md);background:none;',
@@ -1043,32 +1337,6 @@ window.__ModuleLoader__.load({
       'background:var(--dsw-alias-label-tertiary)}',
       '.dsws-statusbar-dot[data-tone="wait"]{background:var(--dsw-alias-state-warn-primary)}',
       '.dsws-statusbar-dot[data-tone="run"]{background:var(--dsw-static-deepseek-450)}',
-      '.dsws-statusbar-dot[data-tone="later"]{background:var(--dsw-alias-label-secondary)}',
-      '.dsws-pinned-latergroup{margin-top:2px}',
-      '.dsws-pinned-laterrow{align-items:flex-start;height:auto;min-height:32px;padding-top:3px;padding-bottom:3px}',
-      '.dsws-pinned-laterrow .dsws-pinned-dotslot{margin-top:2px}',
-      '.dsws-pinned-latertext{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}',
-      '.dsws-pinned-laternote{color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:15px;',
-      'overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
-      '.dsws-pinned-bookmark{flex:none;width:22px;height:22px;margin-left:2px;display:inline-flex;',
-      'align-items:center;justify-content:center;padding:0;border:0;border-radius:var(--dsw-radius-sm);',
-      'background:none;color:var(--dsw-alias-label-tertiary);cursor:pointer}',
-      '.dsws-pinned-bookmark:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}',
-      '.dsws-pinned-bookmark[data-on="true"]{color:var(--dsw-alias-label-secondary)}',
-      ':root{--dsws-park-icon:url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 24 24\' fill=\'none\' stroke=\'%23000\' stroke-width=\'2\' stroke-linejoin=\'round\'%3E%3Cpath d=\'M7 3.75h10A1.25 1.25 0 0 1 18.25 5v16.1a.4.4 0 0 1-.62.33L12 17.3l-5.63 4.13a.4.4 0 0 1-.62-.33V5A1.25 1.25 0 0 1 7 3.75Z\'/%3E%3C/svg%3E")}',
-      '.dsws-park{flex:none;display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;',
-      'margin:0 2px 0 0;padding:0;border:0;border-radius:var(--dsw-radius-sm);background:none;',
-      'color:var(--dsw-alias-label-tertiary);cursor:pointer;opacity:0;pointer-events:none}',
-      '[data-row-key^="session:"]:hover .dsws-park,[data-row-key^="session:"]:focus-within .dsws-park,',
-      '.dsws-park:focus-visible{opacity:.85;pointer-events:auto}',
-      '.dsws-park:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary);opacity:1}',
-      '.dsws-park[data-on="true"]{color:var(--dsw-alias-label-secondary);opacity:1;pointer-events:auto}',
-      '.dsws-park::before{content:"";flex:none;width:12px;height:12px;background-color:currentColor;',
-      '-webkit-mask:var(--dsws-park-icon) center / 12px 12px no-repeat;',
-      'mask:var(--dsws-park-icon) center / 12px 12px no-repeat}',
-      '.dsws-pinned-note{flex:1;min-width:0;height:22px;box-sizing:border-box;padding:0 6px;',
-      'border:0.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);',
-      'background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px}',
       '@media (prefers-reduced-motion:reduce){',
       '.dsws-pinned-dot[data-state="ongoing"]{animation:none;opacity:.7}',
       '.dsws-pinned-chevron,.dsws-pinned-arrow{transition:none}}',
@@ -1085,11 +1353,9 @@ window.__ModuleLoader__.load({
      *
      * @param previous - previous per-session status map.
      * @param sessions - pinned sessions from the current model.
-     * @param muted - Sessions parked for later: their state still advances so
-     * unparking cannot replay history, but no event is emitted.
      * @returns the events to deliver plus the map for the next render.
      */
-    function notificationEvents(previous, sessions, muted) {
+    function notificationEvents(previous, sessions) {
       const next = new Map()
       const events = []
       for (const session of Array.isArray(sessions) ? sessions : []) {
@@ -1102,11 +1368,10 @@ window.__ModuleLoader__.load({
           next.set(session.id, state)
           continue
         }
-        const parked = muted !== null && typeof muted?.has === 'function' && muted.has(session.id)
-        if (!parked && pendingKind !== null && pendingKind !== prior.pendingKind) {
+        if (pendingKind !== null && pendingKind !== prior.pendingKind) {
           events.push({ type: 'waiting', session })
         }
-        if (!parked && completionUnread && !running && (prior.running === true || prior.completionUnread !== true)) {
+        if (completionUnread && !running && (prior.running === true || prior.completionUnread !== true)) {
           events.push({ type: 'finished', session })
         }
         next.set(session.id, state)
@@ -1120,18 +1385,11 @@ window.__ModuleLoader__.load({
         ? event.session.workspace
         : message('activity.unnamed')
       if (event.type === 'waiting') {
-        const kind = event.session.pendingKind
-        const reasonKey = kind === 'approval'
-          ? 'notify.waitingReason.approval'
-          : kind === 'plan-review'
-            ? 'notify.waitingReason.planReview'
-            : kind === 'question'
-              ? 'notify.waitingReason.question'
-              : 'notify.waitingReason.default'
+        const reasonKey = pendingReasonKey(event.session.pendingKind)
         return {
           title: message('notify.waiting.title', { title: event.session.title }),
           body: message('notify.waiting.body', { reason: message(reasonKey), workspace }),
-          tag: `dsws:${event.session.id}:waiting:${kind ?? 'default'}`,
+          tag: `dsws:${event.session.id}:waiting:${event.session.pendingKind ?? 'default'}`,
         }
       }
       return {
@@ -1169,104 +1427,6 @@ window.__ModuleLoader__.load({
         }
       }
       return prefs
-    }
-
-    /** Read the browser-local later marks without assuming storage access. */
-    function readLater() {
-      if (typeof localStorage === 'undefined') return {}
-      try {
-        const raw = localStorage.getItem(LATER_STORE_KEY)
-        if (typeof raw !== 'string' || raw === '') return {}
-        const parsed = JSON.parse(raw)
-        if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
-        const later = {}
-        for (const [sessionId, value] of Object.entries(parsed)) {
-          if (typeof sessionId !== 'string' || sessionId === '') continue
-          if (value === null || typeof value !== 'object' || Array.isArray(value)) continue
-          later[sessionId] = {
-            note: typeof value.note === 'string' ? value.note.slice(0, 160) : '',
-            at: typeof value.at === 'number' && Number.isFinite(value.at) ? value.at : 0,
-          }
-        }
-        return later
-      } catch {
-        return {}
-      }
-    }
-
-    /** Persist the later marks and return the value for a state update. */
-    function writeLater(later) {
-      if (typeof localStorage !== 'undefined') {
-        try {
-          localStorage.setItem(LATER_STORE_KEY, JSON.stringify(later))
-        } catch {
-          // Storage may be unavailable; the in-memory marks still apply.
-        }
-      }
-      return later
-    }
-
-    /** Whether a Session is parked for later. */
-    function hasLater(later, sessionId) {
-      return later !== null && typeof later === 'object' && typeof sessionId === 'string'
-        && Object.prototype.hasOwnProperty.call(later, sessionId)
-    }
-
-    /** Park a Session with an optional note and return the next map. */
-    function setLater(later, sessionId, note) {
-      const next = { ...later }
-      next[sessionId] = { note: String(note ?? '').slice(0, 160), at: Date.now() }
-      return writeLater(next)
-    }
-
-    /** Clear one Session's later mark and return the next map. */
-    function clearLater(later, sessionId) {
-      const next = { ...later }
-      delete next[sessionId]
-      return writeLater(next)
-    }
-
-    /**
-     * Parked Sessions, oldest park first, with the same live facts the pinned
-     * rows carry. Archived, blank and subagent rows have no ordinary row to
-     * lift, so they are skipped exactly like the pinned view does.
-     * @param later - browser-local marks keyed by Session id.
-     * @param sessions - Session summaries keyed by id.
-     * @param statuses - Session UI status map.
-     * @param archivedSessionIds - registry archive set.
-     * @param now - render clock for the relative label.
-     * @returns the entries in queue order plus their count.
-     */
-    function buildLaterView(later, sessions, statuses, archivedSessionIds, now) {
-      const byId = sessions !== null && typeof sessions === 'object' ? sessions : {}
-      const archived = new Set(Array.isArray(archivedSessionIds) ? archivedSessionIds : [])
-      const statusMap = statuses !== null && typeof statuses?.get === 'function' ? statuses : undefined
-      const children = childMap(byId)
-      const entries = []
-      for (const [sessionId, mark] of Object.entries(later ?? {})) {
-        const row = byId[sessionId]
-        if (row === null || row === undefined) continue
-        if (archived.has(sessionId)) continue
-        if (row.origin === 'subagent' || row.blank === true) continue
-        const facts = sessionFacts(sessionId, row, statusMap, children, byId)
-        entries.push({
-          id: sessionId,
-          title: typeof row.displayTitle === 'string' && row.displayTitle !== ''
-            ? row.displayTitle
-            : typeof row.title === 'string' && row.title !== ''
-              ? row.title
-              : message('pinned.untitled'),
-          note: typeof mark?.note === 'string' ? mark.note : '',
-          at: typeof mark?.at === 'number' ? mark.at : 0,
-          time: relativeTime(row.updatedAt, now),
-          mark: facts.mark,
-          pendingKind: facts.pendingKind,
-          running: facts.running,
-          completionUnread: facts.completionUnread,
-        })
-      }
-      entries.sort((left, right) => left.at - right.at)
-      return { entries, count: entries.length }
     }
 
     /** Lazily created audio context for the optional chime. */
@@ -1332,6 +1492,35 @@ window.__ModuleLoader__.load({
       return state
     }
 
+    /** Read one rail's collapse memory without assuming storage access. */
+    function readRailView(kind) {
+      const fallback = { collapsed: false }
+      const key = RAIL_VIEW_KEYS[kind]
+      if (typeof localStorage === 'undefined' || typeof key !== 'string') return fallback
+      try {
+        const raw = localStorage.getItem(key)
+        if (typeof raw !== 'string' || raw === '') return fallback
+        const parsed = JSON.parse(raw)
+        if (parsed === null || typeof parsed !== 'object') return fallback
+        return { collapsed: parsed.collapsed === true }
+      } catch {
+        return fallback
+      }
+    }
+
+    /** Persist one rail's collapse memory and return the next state. */
+    function writeRailView(kind, state) {
+      const key = RAIL_VIEW_KEYS[kind]
+      if (typeof localStorage !== 'undefined' && typeof key === 'string') {
+        try {
+          localStorage.setItem(key, JSON.stringify(state))
+        } catch {
+          // Storage may be unavailable or full; collapsing still works in memory.
+        }
+      }
+      return state
+    }
+
     /**
      * Insert the portal container before the browser region and keep it there.
      *
@@ -1339,7 +1528,7 @@ window.__ModuleLoader__.load({
      * sits between the panel rows and the Workspaces header without entering
      * the browser's own React tree. A MutationObserver restores the insertion
      * if a shell re-render removes it and mirrors the sidebar's collapsed
-     * state so the section disappears with the wide layout.
+     * state so the rails disappear with the wide layout.
      * @param marker - the mount's own DOM node, used only to prove React mounted us.
      * @returns the container plus its disposer, or null outside a browser DOM.
      */
@@ -1393,11 +1582,127 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * One rail above the browsing region: "Active now" lists live work, and
+     * "Recently done" lists finishes that have not been opened yet. Both render
+     * through the same portal, share the row geometry of the shipped sidebar,
+     * and remember their own collapsed state.
+     *
+     * The rows re-compute their relative label on a 30-second tick while the
+     * rail is open, so "42min" keeps counting between feed updates; the tick
+     * stops with the section and costs one timer, not a poll.
+     */
+    function RailSection({ kind, model, openSession }) {
+      const [view, setView] = React.useState(() => readRailView(kind))
+      const [clock, setClock] = React.useState(() => Date.now())
+      const expanded = view.collapsed !== true
+      const isPending = kind === 'pending'
+      const isRecent = kind === 'recent'
+      const title = message(isRecent ? 'recent.title' : isPending ? 'pending.title' : 'active.title')
+      const aria = message(isRecent ? 'recent.sectionAria' : isPending ? 'pending.sectionAria' : 'active.sectionAria')
+
+      React.useEffect(() => {
+        if (!expanded || model.total === 0) return undefined
+        if (typeof setInterval !== 'function') return undefined
+        const timer = setInterval(() => setClock(Date.now()), 30_000)
+        return () => {
+          clearInterval(timer)
+        }
+      }, [expanded, model.total])
+
+      const toggle = () => {
+        setView((previous) => writeRailView(kind, {
+          ...previous,
+          collapsed: !(previous.collapsed === true),
+        }))
+      }
+
+      const rows = [h(
+        'div',
+        { key: 'header', className: 'dsws-rail-headerrow' },
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'dsws-rail-header',
+            'aria-expanded': String(expanded),
+            'aria-label': aria,
+            onClick: toggle,
+          },
+          h('span', { className: 'dsws-rail-glyph', 'data-kind': kind, 'aria-hidden': 'true' }),
+          h('span', { className: 'dsws-rail-label' }, title),
+          h('span', { className: 'dsws-rail-count' }, String(model.total)),
+          h('span', {
+            className: 'dsws-rail-chevron',
+            'data-open': expanded ? 'true' : 'false',
+          }, chevronIcon()),
+        ),
+      )]
+
+      if (expanded) {
+        for (const entry of model.entries) {
+          const workspace = entry.workspace !== '' ? entry.workspace : message('activity.unnamed')
+          const meta = []
+          if (isPending) meta.push(message(pendingReasonKey(entry.pendingKind)))
+          else if (isRecent) meta.push(message('recent.finished'))
+          meta.push(workspace)
+          if (!isPending && !isRecent && entry.agents.length > 0) {
+            meta.push(entry.agents.length === 1
+              ? message('active.agentsOne', { n: entry.agents.length })
+              : message('active.agents', { n: entry.agents.length }))
+          }
+          const agents = !isPending && !isRecent && entry.agents.length > 0
+            ? ` · ${message('active.agentNames', {
+              names: entry.agents.map((agent) => agent.title).join(message('activity.listSeparator')),
+            })}`
+            : ''
+          const time = relativeTime(entry.stamp ?? entry.updatedAt, clock)
+          rows.push(h(
+            'div',
+            {
+              key: entry.id,
+              className: 'dsws-rail-row',
+              role: 'button',
+              tabIndex: 0,
+              title: `${entry.title} · ${workspace}${agents}`,
+              'data-current': entry.current ? 'true' : 'false',
+              'aria-current': entry.current ? 'true' : undefined,
+              onClick: () => openSession(entry.id),
+              onKeyDown: (event) => {
+                if (event.key !== 'Enter' && event.key !== ' ') return
+                event.preventDefault()
+                openSession(entry.id)
+              },
+            },
+            h(
+              'span',
+              { className: 'dsws-pinned-dotslot' },
+              h('span', { className: 'dsws-pinned-dot', 'data-state': entry.mark }),
+            ),
+            h(
+              'span',
+              { className: 'dsws-rail-text' },
+              h('span', { className: 'dsws-rail-title' }, entry.title),
+              h('span', { className: 'dsws-rail-meta' }, meta.join(' · ')),
+            ),
+            time === '' ? null : h('span', { className: 'dsws-pinned-time' }, time),
+          ))
+        }
+      }
+
+      return h('div', {
+        className: 'dsws-rail-section',
+        'data-kind': kind,
+        role: 'region',
+        'aria-label': aria,
+      }, rows)
+    }
+
+    /**
      * The pinned section. Rendered through the portal; walks the pin set from
      * the Workspace feed, groups it per Workspace, and unpins through the
      * Workspace service so the official tree and this section update together.
      */
-    function PinnedSection({ model, sessions, statuses, archived, later, setLaterState, openSession, unpinSession }) {
+    function PinnedSection({ model, openSession, unpinSession }) {
       const [view, setView] = React.useState(readViewState)
       const [pending, setPending] = React.useState(() => ({}))
       const [notifyPrefs, setNotifyPrefs] = React.useState(readNotificationPrefs)
@@ -1407,7 +1712,6 @@ window.__ModuleLoader__.load({
       const notifyStateRef = React.useRef(new Map())
       const [notices, setNotices] = React.useState([])
       const noticeTimers = React.useRef(new Map())
-      const [editingLater, setEditingLater] = React.useState(null)
 
       const dismissNotice = (id) => {
         const timer = noticeTimers.current.get(id)
@@ -1445,8 +1749,7 @@ window.__ModuleLoader__.load({
       // replay history.
       React.useEffect(() => {
         const pinnedSessions = model.groups.flatMap((group) => group.sessions)
-        const muted = new Set(Object.keys(later))
-        const { events, next } = notificationEvents(notifyStateRef.current, pinnedSessions, muted)
+        const { events, next } = notificationEvents(notifyStateRef.current, pinnedSessions)
         notifyStateRef.current = next
         if (events.length === 0) return
         if (!notifyPrefs.enabled) return
@@ -1485,7 +1788,7 @@ window.__ModuleLoader__.load({
           }
         }
         if (delivered && notifyPrefs.sound) playChime()
-      }, [model, later, notifyPrefs.enabled, notifyPrefs.sound, permission, openSession])
+      }, [model, notifyPrefs.enabled, notifyPrefs.sound, permission, openSession])
 
       const sendTestNotification = (osAllowed = permission === 'granted') => {
         const title = message('notify.enabled.title')
@@ -1575,22 +1878,7 @@ window.__ModuleLoader__.load({
       const sectionOpen = view.sectionCollapsed !== true
       const rows = []
 
-      const laterModel = React.useMemo(
-        () => buildLaterView(later, sessions, statuses, archived, Date.now()),
-        [later, sessions, statuses, archived],
-      )
-      // Parked conversations leave their workspace group: they are lifted into
-      // the Later group, so one row never appears twice.
-      const visibleGroups = React.useMemo(
-        () => model.groups
-          .map((group) => ({
-            ...group,
-            sessions: group.sessions.filter((session) => !hasLater(later, session.id)),
-          }))
-          .map((group) => ({ ...group, count: group.sessions.length }))
-          .filter((group) => group.count > 0),
-        [model, later],
-      )
+      const visibleGroups = model.groups
       const waitingNow = visibleGroups.reduce(
         (total, group) => total + group.sessions.filter((session) => session.mark === 'warning').length,
         0,
@@ -1706,7 +1994,6 @@ window.__ModuleLoader__.load({
       const statusSegments = []
       if (waitingNow > 0) statusSegments.push(['wait', message('activity.waiting', { n: waitingNow })])
       if (runningNow > 0) statusSegments.push(['run', message('activity.running', { n: runningNow })])
-      if (laterModel.count > 0) statusSegments.push(['later', message('activity.later', { n: laterModel.count })])
       if (statusSegments.length > 0) {
         rows.push(h(
           'div',
@@ -1717,83 +2004,6 @@ window.__ModuleLoader__.load({
             h('span', { className: 'dsws-statusbar-dot', 'data-tone': tone }),
             label,
           )),
-        ))
-      }
-
-      if (laterModel.count > 0) {
-        const laterOpen = view.groups['__later'] !== true
-        const laterRows = [h(
-          'button',
-          {
-            key: 'later-head',
-            type: 'button',
-            className: 'dsws-pinned-group-head dsws-pinned-laterhead',
-            'aria-expanded': String(laterOpen),
-            'aria-label': message('later.groupAria'),
-            onClick: () => toggleGroup('__later'),
-          },
-          h('span', { className: 'dsws-pinned-fileglyph' }, bookmarkIcon(false)),
-          h('span', { className: 'dsws-pinned-arrow' }, chevronIcon()),
-          h('span', { className: 'dsws-pinned-group-title' }, message('later.title')),
-          h('span', { className: 'dsws-pinned-group-count' }, String(laterModel.count)),
-        )]
-        if (laterOpen) {
-          for (const entry of laterModel.entries) {
-            laterRows.push(h(
-              'div',
-              {
-                key: entry.id,
-                className: 'dsws-pinned-row dsws-pinned-laterrow',
-                role: 'treeitem',
-                tabIndex: 0,
-                title: entry.title,
-                onClick: () => open(entry.id),
-                onKeyDown: (event) => {
-                  if (event.key !== 'Enter' && event.key !== ' ') return
-                  event.preventDefault()
-                  open(entry.id)
-                },
-              },
-              h(
-                'span',
-                { className: 'dsws-pinned-dotslot' },
-                entry.mark === undefined
-                  ? null
-                  : h('span', { className: 'dsws-pinned-dot', 'data-state': entry.mark }),
-              ),
-              h(
-                'span',
-                { className: 'dsws-pinned-latertext' },
-                h('span', { className: 'dsws-pinned-row-title' }, entry.title),
-                h(
-                  'span',
-                  { className: 'dsws-pinned-laternote' },
-                  entry.note !== '' ? entry.note : message('later.noteFallback'),
-                ),
-              ),
-              entry.time === '' ? null : h('span', { className: 'dsws-pinned-time' }, entry.time),
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'dsws-pinned-bookmark',
-                  'data-on': 'true',
-                  title: message('later.unmark'),
-                  'aria-label': message('later.unmarkAria', { title: entry.title }),
-                  onClick: (event) => {
-                    event.stopPropagation()
-                    setLaterState(clearLater(later, entry.id))
-                  },
-                },
-                bookmarkIcon(true),
-              ),
-            ))
-          }
-        }
-        rows.push(h(
-          'div',
-          { key: 'later-group', className: 'dsws-pinned-group dsws-pinned-latergroup', role: 'group' },
-          laterRows,
         ))
       }
 
@@ -1843,44 +2053,8 @@ window.__ModuleLoader__.load({
                     ? null
                     : h('span', { className: 'dsws-pinned-dot', 'data-state': session.mark }),
                 ),
-                editingLater === session.id
-                  ? h('input', {
-                    className: 'dsws-pinned-note',
-                    defaultValue: later[session.id] === undefined ? '' : later[session.id].note,
-                    placeholder: message('later.note'),
-                    onClick: (event) => event.stopPropagation(),
-                    onKeyDown: (event) => {
-                      event.stopPropagation()
-                      if (event.key === 'Enter') {
-                        event.preventDefault()
-                        setLaterState(setLater(later, session.id, event.currentTarget.value))
-                        setEditingLater(null)
-                      } else if (event.key === 'Escape') {
-                        event.preventDefault()
-                        setEditingLater(null)
-                      }
-                    },
-                    onBlur: (event) => {
-                      setLaterState(setLater(later, session.id, event.currentTarget.value))
-                      setEditingLater(null)
-                    },
-                  })
-                  : h('span', { className: 'dsws-pinned-row-title' }, session.title),
+                h('span', { className: 'dsws-pinned-row-title' }, session.title),
                 session.time === '' ? null : h('span', { className: 'dsws-pinned-time' }, session.time),
-                h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'dsws-pinned-bookmark',
-                    title: message('later.mark'),
-                    'aria-label': message('later.markAria', { title: session.title }),
-                    onClick: (event) => {
-                      event.stopPropagation()
-                      setEditingLater(session.id)
-                    },
-                  },
-                  bookmarkIcon(false),
-                ),
                 h(
                   'button',
                   {
@@ -1977,47 +2151,16 @@ window.__ModuleLoader__.load({
 
       const branches = React.useMemo(() => branchRows(byId), [byId])
 
-      // The park marks live here rather than inside the section: a parked row
-      // must survive with no pins at all, and the section only mounts when the
-      // pinned view or the marks have something to show.
-      const [later, setLaterState] = React.useState(readLater)
-      const parkToggle = React.useRef(null)
-      parkToggle.current = (sessionId) => {
-        if (typeof sessionId !== 'string' || sessionId === '') return
-        setLaterState((previous) => (hasLater(previous, sessionId)
-          ? clearLater(previous, sessionId)
-          : setLater(previous, sessionId, '')))
-      }
-      const laterCount = Object.keys(later).length
-
-      // The shipped rows get the same toggle, injected beside their actions and
-      // re-applied whenever the list commits.
+      // The park/Later feature is gone; drop its old browser-local marks so a
+      // deferred note does not linger in storage with no UI to clear it.
       React.useEffect(() => {
-        if (typeof document === 'undefined') return undefined
-        const apply = () => {
-          syncParkActions(document, later, (id) => {
-            if (parkToggle.current !== null) parkToggle.current(id)
-          })
-        }
-        apply()
-        let observer
+        if (typeof localStorage === 'undefined') return
         try {
-          const target = document.querySelector('[class*="_regionArea"]') ?? document.body
-          if (target !== null && target !== undefined && typeof MutationObserver === 'function') {
-            observer = new MutationObserver(apply)
-            observer.observe(target, { childList: true, subtree: true })
-          }
+          localStorage.removeItem('dsh-workspace-status/later/v1')
         } catch {
-          observer = undefined
+          // Storage may be unavailable; there is nothing to clean up then.
         }
-        const raf = typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
-          ? window.requestAnimationFrame(apply)
-          : 0
-        return () => {
-          if (observer !== undefined) observer.disconnect()
-          if (raf !== 0) window.cancelAnimationFrame(raf)
-        }
-      }, [later])
+      }, [])
 
       // The glyph and indent are CSS; the parent's name has to be written onto
       // the shipped row, once at render and once after the list commits.
@@ -2037,6 +2180,20 @@ window.__ModuleLoader__.load({
       const pinnedModel = React.useMemo(
         () => buildPinnedView(pinned, items, byId, statuses, archived, Date.now()),
         [pinned, items, byId, statuses, archived],
+      )
+      const pendingModel = React.useMemo(
+        () => buildPendingView(items, byId, statuses, archived),
+        [items, byId, statuses, archived],
+      )
+      const activeModel = React.useMemo(
+        () => buildActiveView(items, byId, statuses, archived, pinned),
+        [items, byId, statuses, archived, pinned],
+      )
+      const recentModel = React.useMemo(
+        () => buildRecentView(
+          items, byId, statuses, archived, pinned, watchRef.current, Date.now(),
+        ),
+        [items, byId, statuses, archived, pinned],
       )
 
       const markerRef = React.useRef(null)
@@ -2060,7 +2217,7 @@ window.__ModuleLoader__.load({
           // Give the fallback a voice: without a host the section still renders
           // inline, and this line is what a bug report can be searched for.
           if (typeof console !== 'undefined' && typeof console.warn === 'function') {
-            console.warn('dsh-workspace-status: sidebar region not found; the pinned section falls back to the footer slot')
+            console.warn('dsh-workspace-status: sidebar region not found; the sidebar rail falls back to the footer slot')
           }
         }
         if (attached !== null) setPortalHost(attached.host)
@@ -2075,7 +2232,7 @@ window.__ModuleLoader__.load({
 
 
 
-      const cssText = BASE_CSS + PINNED_CSS + rowCss(activity) + branchCss(branches)
+      const cssText = BASE_CSS + RAIL_CSS + PINNED_CSS + rowCss(activity) + branchCss(branches)
         + (portalHost === undefined ? '' : hideCss(pinnedModel.ids))
       const children = [h('style', { key: 'style', 'data-plugin-css': STYLE_ID }, cssText)]
 
@@ -2086,25 +2243,53 @@ window.__ModuleLoader__.load({
         key: 'anchor', ref: markerRef, className: 'dsws-anchor', 'aria-hidden': 'true',
       }))
 
-      if (pinnedModel.total > 0 || laterCount > 0) {
-        const section = h(PinnedSection, {
+      const rail = []
+      const openSession = typeof externalOpenSession === 'function' ? externalOpenSession : noop
+      if (pendingModel.total > 0) {
+        rail.push(h(RailSection, {
+          key: 'pending',
+          kind: 'pending',
+          model: pendingModel,
+          openSession,
+        }))
+      }
+      if (activeModel.total > 0) {
+        rail.push(h(RailSection, {
+          key: 'active',
+          kind: 'active',
+          model: activeModel,
+          openSession,
+        }))
+      }
+      if (recentModel.total > 0) {
+        rail.push(h(RailSection, {
+          key: 'recent',
+          kind: 'recent',
+          model: recentModel,
+          openSession,
+        }))
+      }
+      if (pinnedModel.total > 0) {
+        rail.push(h(PinnedSection, {
+          key: 'pinned',
           model: pinnedModel,
-          sessions: byId,
-          statuses,
-          archived,
-          later,
-          setLaterState,
-          openSession: typeof externalOpenSession === 'function' ? externalOpenSession : noop,
+          openSession,
           unpinSession: typeof externalUnpinSession === 'function' ? externalUnpinSession : noopAsync,
-        })
+        }))
+      }
+      if (rail.length > 0) {
+        // One portal carries all rails in order: pending attention, active
+        // work, recent finishes, then the pinned set. They never fight over the
+        // same host container.
+        const section = h(React.Fragment, null, rail)
         if (portalHost !== undefined) {
           children.push(ReactDOM.createPortal(section, portalHost, ENTRY_ID))
         } else {
-          // The sidebar region is absent or never appeared. Keep the section
+          // The sidebar region is absent or never appeared. Keep the rail
           // reachable in the footer slot instead of dropping it silently: a
           // future shell layout change must look odd, not disappear.
           children.push(h('div', {
-            key: 'pinned-fallback',
+            key: 'rail-fallback',
             className: 'dsws-pinned dsws-pinned-fallback',
             'data-fallback': 'true',
           }, section))
@@ -2182,6 +2367,9 @@ window.__ModuleLoader__.load({
         quote,
         relativeTime,
         buildPinnedView,
+        buildPendingView,
+        buildActiveView,
+        buildRecentView,
         hideCss,
         branchRows,
         branchCss,
@@ -2190,13 +2378,8 @@ window.__ModuleLoader__.load({
         sessionFacts,
         notificationEvents,
         notificationContent,
-        buildLaterView,
-        syncParkActions,
-        readLater,
-        setLater,
-        clearLater,
-        hasLater,
         WorkspaceStatus,
+        RailSection,
         PinnedSection,
         FINISHED_WINDOW_MS,
       },

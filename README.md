@@ -12,11 +12,19 @@ Sidebar upgrades for DeepSeek Harness:
 1. **Workspace status marks** — colored status on the workspace (folder) row:
    waiting for you, running, and just finished, aggregated from the sessions
    inside it.
-2. **Pinned conversations section** — conversations pinned through the shipped
+2. **Waiting for you rail** — approvals, plan reviews and questions across all
+   workspaces, oldest wait first, at the very top of the sidebar.
+3. **Active now rail** — every conversation with a running turn or a running
+   subagent, flattened into one section above the browsing region so nothing
+   hides behind a collapsed workspace.
+4. **Recently done rail** — turns that finished unread within the last hour,
+   newest first, so a completion that happened while you were elsewhere never
+   disappears into a collapsed group.
+5. **Pinned conversations section** — conversations pinned through the shipped
    pin action leave the regular workspace groups and appear in a dedicated
    section above the browsing region, grouped per workspace with the same
    header treatment and a pin icon on every row.
-3. **Pinned notifications** — when a pinned conversation starts waiting for
+6. **Pinned notifications** — when a pinned conversation starts waiting for
    you or finishes unread, the plugin can raise a desktop notification (when the
    window is in the background) and always shows an in-app notice in the pinned
    section. Bell and chime toggles sit in the section header.
@@ -37,6 +45,62 @@ a session row puts its timestamp — and does not displace the title. It appears
 for expanded and collapsed groups alike, and its state is described to
 screen-reader users in a hidden sentence ("Workspace activity: 2 running, 1
 waiting for you — api, web").
+
+## Waiting for you
+
+The top rail answers "what needs me right now" without opening a single group.
+Every conversation whose status reports a pending interaction — an approval, a
+plan review, a question, or another wait — is listed once across all
+workspaces, **oldest wait first**, with the reason, its workspace and the
+relative time. A turn that is still running but blocked on the approval stays
+here, not in Active now.
+
+- Clicking a row opens the conversation, where the approval or question UI is
+  waiting; the row leaves the rail once the host clears the interaction.
+- Pinned conversations are included here as well, so an approval is never
+  missed; they also remain in the Pinned section below.
+- The rail follows the status feed rather than polling, caps its height and
+  scrolls on its own, and remembers whether you collapsed it. It disappears
+  when nothing is pending.
+
+## Active now
+
+The rail below **Waiting for you** answers "what is running right now" without
+opening a single group. Every conversation with a running turn or a running
+subagent is listed once across all workspaces, newest activity first.
+Conversations already in **Pinned** stay in that section; waiting conversations
+live in **Waiting for you**, so running work is not duplicated.
+
+- Each row carries its live status mark, the conversation title, its workspace,
+  the number of running agents, and the relative time since the last activity.
+  Hovering a row names the running agents.
+- Clicking a row opens the conversation, whether or not its workspace group is
+  expanded.
+- The section follows the status feed rather than polling, caps its height and
+  scrolls on its own, and remembers whether you collapsed it.
+- It appears only while something is live: when the last turn stops, the row
+  leaves this rail and moves to **Recently done**; the workspace marks (plus the
+  recently-finished dot) remain.
+
+The rail is additive — it never hides or reorders the native conversation rows,
+and it does not need any conversation to be pinned.
+
+## Recently done
+
+The catch-up rail sits directly under **Active now**. It lists conversations
+whose turn finished unread within the same one-hour notice window, newest finish
+first.
+
+- A row carries the green finished dot, the conversation title, its workspace,
+  the **Finished** label and the relative finish time. Clicking it opens the
+  conversation, which clears it from the rail.
+- A finish this mount watched uses the observed stop time, so a turn that ran
+  for hours is not dated by its last prompt; a finish from before the app was
+  opened falls back to the last update time.
+- Running conversations stay in **Active now**, waiting ones in **Waiting for
+  you**; pinned conversations stay in **Pinned**.
+- The rail is collapsible with its own remembered state, caps its height and
+  scrolls on its own, and disappears once there is nothing unread left to catch.
 
 ## Pinned conversations
 
@@ -235,10 +299,13 @@ load first; nothing else in the sidebar is affected.
   `useSessionStatus` (`running`, `pendingInteraction`, `completionUnread`).
 - The workspace mark is the folder row's trailing pseudo-element, emitted as a
   rule targeting `[data-row-key="workspace:<id>"]::after`.
-- The Pinned section is rendered through a React portal into a container
-  inserted immediately before the sidebar's `regionArea` element. The official
-  browser is not replaced: search, menus, drag ordering, dialogs and directory
-  picking stay native.
+- The Waiting for you, Active now and Recently done rails and the Pinned
+  section are rendered through one React portal into a container inserted
+  immediately before the sidebar's `regionArea` element. The rails list
+  conversations as plain React rows and never hide or reorder the native tree;
+  only pinned rows are lifted with generated CSS. The official browser is not
+  replaced: search, menus, drag ordering, dialogs and directory picking stay
+  native.
 - Pinned rows are lifted by hiding their `[data-row-key="session:<id>"]` rows
   with generated CSS (`display:none!important`); search-result rows carry no
   `data-row-key`, so they remain visible.
@@ -250,7 +317,7 @@ load first; nothing else in the sidebar is affected.
   renderer's standard `Notification` API (and Web Audio for the optional chime);
   the plugin does not add a host service.
 - Removing the plugin removes the mount, the stylesheet and the inserted
-  section container; no profile or session data is changed by the plugin.
+  rail container; no profile or session data is changed by the plugin.
 
 ### Internal dependencies
 
