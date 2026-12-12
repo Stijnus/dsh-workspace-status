@@ -6,6 +6,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## 0.4.1 — 2026-12-12
+
+### Changed
+
+- Declare the package author (`stijnus`) so the npm package metadata matches the
+  plugin market listing.
+
 ## 0.4.0 — 2026-12-12
 
 ### Added
