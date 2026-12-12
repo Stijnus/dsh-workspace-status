@@ -167,7 +167,7 @@ web push, and none for unpinned sessions.
 
 ## Install
 
-Requires Harness `>=0.2.1-rc.2 <0.3.0-0` (developed and verified against
+Requires Harness `>=0.2.1-rc.2 <0.4.0-0` (developed and verified against
 `0.2.1-rc.3`) on the Web and Desktop clients. Node `>=22.18.0` is needed for the
 build-free package and its tests. There are no host services, no plugin settings
 and no model-visible tools or prompt changes; pins are the shipped Workspace
