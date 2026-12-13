@@ -5,11 +5,15 @@ name: release
 # Auth is npm trusted publishing (OIDC): this workflow needs no NPM_TOKEN, but
 # the package must list this repository and workflow as a trusted publisher.
 # See RELEASING.md for the one-time setup.
+#
+# A manual run is always a dry run: it executes every check, reports whether the
+# version is already on npm, and never publishes or purges.
 
 on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -35,6 +39,7 @@ jobs:
           # without a token. The default registry is registry.npmjs.org.
 
       - name: Tag matches package.json
+        if: github.event_name == 'push'
         run: |
           version="$(node -p "require('./package.json').version")"
           if [ "v${version}" != "${GITHUB_REF_NAME}" ]; then
@@ -67,11 +72,23 @@ jobs:
           appendFileSync(process.env.GITHUB_OUTPUT, `published=${response.ok}\n`);
           JS
 
+      - name: Dry run summary
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          echo "::notice::Dry run for dsh-workspace-status@${version}; no publish, no purge"
+          if [ "${{ steps.registry.outputs.published }}" = "true" ]; then
+            echo "dsh-workspace-status@${version} is already on npm: a real release would skip the publish step."
+          else
+            echo "dsh-workspace-status@${version} is not on npm: a real release would publish it with provenance."
+          fi
+
       - name: Publish
-        if: steps.registry.outputs.published != 'true'
+        if: github.event_name == 'push' && steps.registry.outputs.published != 'true'
         run: npm publish --provenance --access public
 
       - name: Verify published version
+        if: github.event_name == 'push'
         run: |
           version="$(node -p "require('./package.json').version")"
           for attempt in {1..40}; do
@@ -87,6 +104,7 @@ jobs:
           exit 1
 
       - name: Purge the jsDelivr copies of the market indexes
+        if: github.event_name == 'push'
         # jsDelivr caches branch URLs, so both indexes can lag a fresh publish.
         # Raw GitHub has no purge API, and this only changes what a client sees
         # once it reads an index over jsDelivr. A purge failure must never fail
