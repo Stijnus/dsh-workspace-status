@@ -160,6 +160,11 @@ window.__ModuleLoader__.load({
         'pinned.sectionAria': 'Pinned conversations',
         'pinned.groupAria': 'Pinned in {workspace}',
         'pinned.rail': 'Pinned conversations',
+        'pinned.state.running': 'Running',
+        'pinned.state.waiting': 'Waiting',
+        'pinned.state.approval': 'Approval',
+        'pinned.state.planReview': 'Plan review',
+        'pinned.state.question': 'Question',
         'time.now': 'now',
         'time.minutes': '{n}min',
         'time.hours': '{n}h',
@@ -212,6 +217,11 @@ window.__ModuleLoader__.load({
         'pinned.sectionAria': '已置顶会话',
         'pinned.groupAria': '{workspace} 中的已置顶会话',
         'pinned.rail': '已置顶会话',
+        'pinned.state.running': '运行中',
+        'pinned.state.waiting': '等待中',
+        'pinned.state.approval': '等待审批',
+        'pinned.state.planReview': '计划待审',
+        'pinned.state.question': '等待回答',
         'time.now': '刚刚',
         'time.minutes': '{n} 分钟',
         'time.hours': '{n} 小时',
@@ -422,6 +432,33 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * The subagents of one Session that are running right now.
+     *
+     * The shipped row treats a running child as the parent's live activity, so
+     * every surface that shows the parent lists the children that keep it busy.
+     * A child the status feed does not know falls back to its own summary bit.
+     *
+     * @param sessionId - parent Session to inspect.
+     * @param children - direct subagent children per parent id.
+     * @param sessions - all Session summaries.
+     * @param statuses - Session UI status map, when available.
+     * @returns the running children as `{id, title}` in feed order.
+     */
+    function runningAgents(sessionId, children, sessions, statuses) {
+      const agents = []
+      for (const childId of children.get(sessionId) ?? []) {
+        const child = sessions[childId]
+        if (child === null || child === undefined) continue
+        const status = statuses?.get?.(childId)
+        const running = status?.running === undefined
+          ? child.running === true
+          : status.running === true
+        if (running) agents.push({ id: childId, title: sessionTitle(child, 'active.agent') })
+      }
+      return agents
+    }
+
+    /**
      * The pending-interaction kind a Session reports, normalized for both the
      * status mark and the active rail. `null` means nothing is pending; an
      * interaction without a kind is still pending, so it reads as `default`.
@@ -482,6 +519,47 @@ window.__ModuleLoader__.load({
      */
     function sessionMark(sessionId, row, statuses, children, sessions) {
       return sessionFacts(sessionId, row, statuses, children, sessions).mark
+    }
+
+    /**
+     * Build the status map the marks expect from the feeds a newer sidebar
+     * exposes.
+     *
+     * DSH 0.3 dropped the single `useSessionStatus` snapshot: the running bit
+     * and the unread-completion bit now live on each Session summary, while
+     * pending interactions arrive as their own per-Session map. This folds the
+     * three feeds into the shape `sessionFacts` already reads, so waiting,
+     * running, finished and subagent activity keep working unchanged.
+     *
+     * @param byId - Session summaries keyed by id.
+     * @param pendingInteractions - pending interaction map by Session, when the
+     *   assembly exposes `useSessionPendingInteraction`.
+     * @returns a status map covering every known Session.
+     */
+    function deriveStatusMap(byId, pendingInteractions) {
+      const sessions = byId !== null && typeof byId === 'object' ? byId : {}
+      const pending = pendingInteractions !== null && typeof pendingInteractions?.get === 'function'
+        ? pendingInteractions
+        : undefined
+      const map = new Map()
+      for (const sessionId of Object.keys(sessions)) {
+        const row = sessions[sessionId]
+        if (row === null || typeof row !== 'object') continue
+        const interaction = pending?.get?.(sessionId)
+        const status = {
+          running: row.running === true,
+          completionUnread: row.completed === true,
+        }
+        if (interaction !== null && interaction !== undefined) {
+          status.pendingInteraction = {
+            kind: typeof interaction.kind === 'string' && interaction.kind !== ''
+              ? interaction.kind
+              : 'default',
+          }
+        }
+        map.set(sessionId, status)
+      }
+      return map
     }
 
     /**
@@ -718,6 +796,62 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * The compact status word a pinned row shows beside its title. Idle rows
+     * stay silent; waiting names the reason, running names a live subagent
+     * count when there is one, and a finished reminder reads "Finished".
+     * @param entry - one pinned session entry from {@link buildPinnedView}.
+     * @returns the label, or an empty string for an idle conversation.
+     */
+    function pinnedStateText(entry) {
+      if (entry === null || typeof entry !== 'object') return ''
+      if (entry.mark === 'warning') {
+        if (entry.pendingKind === 'approval') return message('pinned.state.approval')
+        if (entry.pendingKind === 'plan-review') return message('pinned.state.planReview')
+        if (entry.pendingKind === 'question') return message('pinned.state.question')
+        return message('pinned.state.waiting')
+      }
+      if (entry.mark === 'ongoing') {
+        const count = Array.isArray(entry.agents) ? entry.agents.length : 0
+        if (count > 0) return message(count === 1 ? 'active.agentsOne' : 'active.agents', { n: count })
+        return message('pinned.state.running')
+      }
+      if (entry.mark === 'done') return message('recent.finished')
+      return ''
+    }
+
+    /**
+     * The full status sentence for a pinned row's tooltip, naming the running
+     * subagents when there are any.
+     * @param entry - one pinned session entry.
+     * @returns the status plus agent names, or an empty string when idle.
+     */
+    function pinnedStateTitle(entry) {
+      const label = pinnedStateText(entry)
+      const agents = Array.isArray(entry?.agents) ? entry.agents : []
+      if (agents.length === 0) return label
+      const names = agents.map((agent) => agent.title).join(message('activity.listSeparator'))
+      return `${label} · ${message('active.agentNames', { names })}`
+    }
+
+    /**
+     * How many pinned conversations in one workspace group are waiting,
+     * running or finished, so a collapsed group can still report live work.
+     * @param group - one pinned workspace group.
+     * @returns the three counts.
+     */
+    function groupStateCounts(group) {
+      let waiting = 0
+      let running = 0
+      let done = 0
+      for (const session of Array.isArray(group?.sessions) ? group.sessions : []) {
+        if (session.mark === 'warning') waiting += 1
+        else if (session.mark === 'ongoing') running += 1
+        else if (session.mark === 'done') done += 1
+      }
+      return { waiting, running, done }
+    }
+
+    /**
      * Group the registry-global pin set per Workspace for the pinned section.
      *
      * Order follows the pinned feed (most recently pinned first) inside each
@@ -731,9 +865,10 @@ window.__ModuleLoader__.load({
      * @param statuses - Session UI status map.
      * @param archivedSessionIds - registry archive set.
      * @param now - render clock for the relative label.
+     * @param currentId - the selected Session id, when the feed exposes it.
      * @returns groups, visible ids (for the hide rules), and the total.
      */
-    function buildPinnedView(pinnedSessionIds, items, byId, statuses, archivedSessionIds, now) {
+    function buildPinnedView(pinnedSessionIds, items, byId, statuses, archivedSessionIds, now, currentId) {
       const sessions = byId !== null && typeof byId === 'object' ? byId : {}
       const archived = new Set(Array.isArray(archivedSessionIds) ? archivedSessionIds : [])
       const statusMap = statuses !== null && typeof statuses?.get === 'function' ? statuses : undefined
@@ -778,7 +913,8 @@ window.__ModuleLoader__.load({
           pendingKind: facts.pendingKind,
           running: facts.running,
           completionUnread: facts.completionUnread,
-          current: (row.retainedBy?.mainView ?? 0) > 0,
+          agents: runningAgents(id, children, sessions, statusMap),
+          current: id === currentId || (row.retainedBy?.mainView ?? 0) > 0,
         }
         const list = byGroup.get(key)
         if (list === undefined) byGroup.set(key, [entry])
@@ -1247,6 +1383,11 @@ window.__ModuleLoader__.load({
       'border-top:0.5px solid var(--dsw-alias-border-l2)}',
       '.dsws-pinned-fallback .dsws-rail-section,.dsws-pinned-fallback .dsws-pinned-inner{',
       'max-height:none;overflow:visible}',
+      /* The sidebar already scrolls (DSH 0.3): flow inside it instead of
+         opening a second capped scroller that can swallow the wheel. */
+      '.dsws-pinned[data-scroll="outer"] .dsws-pinned-inner,',
+      '.dsws-pinned[data-scroll="outer"] .dsws-rail-section{max-height:none;overflow:visible;',
+      'overscroll-behavior:auto}',
       '.dsws-pinned-headerrow{display:flex;align-items:center;gap:2px;margin:0;padding:0 2px 0 0}',
       '.dsws-pinned-header{display:flex;align-items:center;gap:6px;box-sizing:border-box;flex:1;min-width:0;height:30px;',
       'margin:0;padding:0 8px;border:0;border-radius:var(--dsw-radius-md);background:none;',
@@ -1307,6 +1448,14 @@ window.__ModuleLoader__.load({
       '.dsws-pinned-group-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
       '.dsws-pinned-group-count{flex:none;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:17px;',
       'font-variant-numeric:tabular-nums}',
+      '.dsws-pinned-group-flags{display:inline-flex;align-items:center;gap:5px;flex:none;margin-left:6px}',
+      '.dsws-pinned-group-flag{display:inline-flex;align-items:center;gap:2px;font-size:10px;line-height:14px;',
+      'font-weight:600;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}',
+      '.dsws-pinned-group-flag::before{content:"";flex:none;width:5px;height:5px;border-radius:50%;',
+      'background:var(--dsw-alias-label-tertiary)}',
+      '.dsws-pinned-group-flag[data-tone="warning"]::before{background:var(--dsw-alias-state-warn-primary)}',
+      '.dsws-pinned-group-flag[data-tone="ongoing"]::before{background:var(--dsw-static-deepseek-450)}',
+      '.dsws-pinned-group-flag[data-tone="done"]::before{background:var(--dsw-alias-state-success-primary)}',
       '.dsws-pinned-row{display:flex;align-items:center;box-sizing:border-box;width:100%;height:32px;',
       'margin:0;padding:0 6px 0 28px;border:0;border-radius:var(--dsw-radius-md);background:none;',
       'color:var(--dsw-alias-label-primary);font:inherit;font-size:14px;line-height:20px;cursor:pointer;',
@@ -1324,6 +1473,11 @@ window.__ModuleLoader__.load({
       `-webkit-mask-image:${RING};mask-image:${RING};-webkit-mask-size:100% 100%;mask-size:100% 100%;`,
       '-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;animation:dsws-spin 1.5s linear infinite}',
       '.dsws-pinned-row-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '.dsws-pinned-status{flex:none;margin-left:8px;font-size:11px;line-height:15px;font-weight:500;',
+      'letter-spacing:normal;white-space:nowrap}',
+      '.dsws-pinned-status[data-state="warning"]{color:var(--dsw-alias-state-warn-primary)}',
+      '.dsws-pinned-status[data-state="ongoing"]{color:var(--dsw-static-deepseek-450)}',
+      '.dsws-pinned-status[data-state="done"]{color:var(--dsw-alias-state-success-primary)}',
       '.dsws-pinned-time{flex:none;margin-left:6px;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:17px}',
       '.dsws-pinned-unpin{flex:none;width:22px;height:22px;margin-left:2px;display:inline-flex;',
       'align-items:center;justify-content:center;padding:0;border:0;border-radius:var(--dsw-radius-sm);',
@@ -1337,6 +1491,7 @@ window.__ModuleLoader__.load({
       'background:var(--dsw-alias-label-tertiary)}',
       '.dsws-statusbar-dot[data-tone="wait"]{background:var(--dsw-alias-state-warn-primary)}',
       '.dsws-statusbar-dot[data-tone="run"]{background:var(--dsw-static-deepseek-450)}',
+      '.dsws-statusbar-dot[data-tone="done"]{background:var(--dsw-alias-state-success-primary)}',
       '@media (prefers-reduced-motion:reduce){',
       '.dsws-pinned-dot[data-state="ongoing"]{animation:none;opacity:.7}',
       '.dsws-pinned-chevron,.dsws-pinned-arrow{transition:none}}',
@@ -1522,6 +1677,41 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Whether an ancestor already owns the sidebar's scrolling.
+     *
+     * DSH 0.3 moved the whole sidebar column into one scroll area
+     * (`overflow-y: auto`) and inserts the rail host inside it. Opening a
+     * second capped scroller there is what swallows the wheel: the inner list
+     * scrolls, `overscroll-behavior: contain` refuses to hand the rest to the
+     * sidebar, and everything below the pinned section becomes unreachable.
+     * When an ancestor scrolls, the rails must flow inside it instead.
+     *
+     * @param node - element whose ancestors to inspect.
+     * @param getStyle - computed-style reader, injectable for tests.
+     * @returns true when a scrolling ancestor sits before the document body.
+     */
+    function scrollsWithAncestor(node, getStyle) {
+      if (node === null || node === undefined || typeof node !== 'object') return false
+      const read = typeof getStyle === 'function'
+        ? getStyle
+        : (element) => window.getComputedStyle(element)
+      const body = typeof document === 'undefined' ? null : document.body
+      let current = node.parentElement
+      while (current !== null && current !== undefined && current !== body) {
+        let style
+        try {
+          style = read(current)
+        } catch {
+          return false
+        }
+        const overflow = String(style?.overflowY ?? '').toLowerCase()
+        if (overflow === 'auto' || overflow === 'scroll') return true
+        current = current.parentElement
+      }
+      return false
+    }
+
+    /**
      * Insert the portal container before the browser region and keep it there.
      *
      * The container is a sibling of the region inside the sidebar column, so it
@@ -1542,11 +1732,22 @@ window.__ModuleLoader__.load({
       host.className = 'dsws-pinned'
       host.setAttribute(SECTION_ATTR, '')
 
+      let scrollParent = null
       const place = () => {
         const current = document.querySelector(REGION_SELECTOR)
         if (current === null || current.parentElement === null) return
         if (host.parentElement !== current.parentElement || host.nextElementSibling !== current) {
           current.parentElement.insertBefore(host, current)
+        }
+        // DSH 0.3 keeps the region and the rail host inside the sidebar's own
+        // scroll area. Flowing with that scroller keeps every row reachable;
+        // only a rail outside one keeps its own capped list (see the CSS).
+        // Re-measure only when the host lands in a different parent: the walk
+        // reads computed styles, and the observer fires on every list change.
+        if (scrollParent !== host.parentElement) {
+          scrollParent = host.parentElement
+          const flows = scrollsWithAncestor(host) ? 'outer' : 'self'
+          if (host.getAttribute('data-scroll') !== flows) host.setAttribute('data-scroll', flows)
         }
         // DSH 0.2.2 lays the sidebar scroll area out as a grid with fixed rows,
         // and the panel list (2/2) plus the workspaces region (4/2) claim their
@@ -1559,7 +1760,9 @@ window.__ModuleLoader__.load({
           host.style.gridRow = '3'
           const tracks = (laid.gridTemplateRows ?? '').split(' ').filter(Boolean)
           if (tracks.length === 4 && parseFloat(tracks[2]) < 6) {
-            area.style.gridTemplateRows = `${tracks[0]} max-content max-content max-content`
+            // Grow only the spacer row the host claims; a later shell may give
+            // the region row a bounded track and that must survive.
+            area.style.gridTemplateRows = `${tracks[0]} max-content max-content ${tracks[3]}`
           }
         }
         const collapsed = Array.from(current.parentElement.classList ?? [])
@@ -1887,6 +2090,10 @@ window.__ModuleLoader__.load({
         (total, group) => total + group.sessions.filter((session) => session.mark === 'ongoing').length,
         0,
       )
+      const finishedNow = visibleGroups.reduce(
+        (total, group) => total + group.sessions.filter((session) => session.mark === 'done').length,
+        0,
+      )
 
       rows.push(h(
         'div',
@@ -1994,6 +2201,7 @@ window.__ModuleLoader__.load({
       const statusSegments = []
       if (waitingNow > 0) statusSegments.push(['wait', message('activity.waiting', { n: waitingNow })])
       if (runningNow > 0) statusSegments.push(['run', message('activity.running', { n: runningNow })])
+      if (finishedNow > 0) statusSegments.push(['done', message('activity.done', { n: finishedNow })])
       if (statusSegments.length > 0) {
         rows.push(h(
           'div',
@@ -2011,6 +2219,12 @@ window.__ModuleLoader__.load({
         for (const group of visibleGroups) {
           const expanded = view.groups[group.key] !== true
           const title = group.title !== '' ? group.title : message('activity.unnamed')
+          const counts = groupStateCounts(group)
+          const flags = []
+          if (counts.waiting > 0) flags.push(['warning', counts.waiting, 'activity.waiting'])
+          if (counts.running > 0) flags.push(['ongoing', counts.running, 'activity.running'])
+          if (counts.done > 0) flags.push(['done', counts.done, 'activity.done'])
+          const stateAria = flags.map(([, count, key]) => message(key, { n: count }))
           const groupRows = []
           groupRows.push(h(
             'button',
@@ -2019,16 +2233,36 @@ window.__ModuleLoader__.load({
               type: 'button',
               className: 'dsws-pinned-group-head',
               'aria-expanded': String(expanded),
-              'aria-label': message('pinned.groupAria', { workspace: title }),
+              'aria-label': [
+                message('pinned.groupAria', { workspace: title }),
+                ...stateAria,
+              ].filter((part) => part !== '').join(', '),
               onClick: () => toggleGroup(group.key),
             },
             h('span', { className: 'dsws-pinned-fileglyph', 'data-active': group.containsCurrent ? 'true' : 'false' }, folderIcon()),
             h('span', { className: 'dsws-pinned-arrow' }, chevronIcon()),
             h('span', { className: 'dsws-pinned-group-title' }, title),
+            flags.length === 0
+              ? null
+              : h(
+                'span',
+                { className: 'dsws-pinned-group-flags' },
+                flags.map(([tone, count, key]) => h(
+                  'span',
+                  {
+                    key: tone,
+                    className: 'dsws-pinned-group-flag',
+                    'data-tone': tone,
+                    title: message(key, { n: count }),
+                  },
+                  String(count),
+                )),
+              ),
             h('span', { className: 'dsws-pinned-group-count' }, String(group.count)),
           ))
           if (expanded) {
             for (const session of group.sessions) {
+              const stateText = pinnedStateText(session)
               groupRows.push(h(
                 'div',
                 {
@@ -2038,7 +2272,7 @@ window.__ModuleLoader__.load({
                   tabIndex: 0,
                   'data-current': session.current ? 'true' : 'false',
                   'aria-current': session.current ? 'true' : undefined,
-                  title: session.title,
+                  title: [session.title, pinnedStateTitle(session)].filter((part) => part !== '').join(' · '),
                   onClick: () => open(session.id),
                   onKeyDown: (event) => {
                     if (event.key !== 'Enter' && event.key !== ' ') return
@@ -2054,6 +2288,12 @@ window.__ModuleLoader__.load({
                     : h('span', { className: 'dsws-pinned-dot', 'data-state': session.mark }),
                 ),
                 h('span', { className: 'dsws-pinned-row-title' }, session.title),
+                stateText === ''
+                  ? null
+                  : h('span', {
+                    className: 'dsws-pinned-status',
+                    'data-state': session.mark,
+                  }, stateText),
                 session.time === '' ? null : h('span', { className: 'dsws-pinned-time' }, session.time),
                 h(
                   'button',
@@ -2114,7 +2354,6 @@ window.__ModuleLoader__.load({
 
     const EMPTY_WORKSPACES = { items: [], archivedSessionIds: [], pinnedSessionIds: [] }
     const EMPTY_SESSIONS = { byId: {} }
-    const EMPTY_STATUSES = new Map()
 
     /**
      * The slot entry: publishes the stylesheet, the hidden activity
@@ -2126,6 +2365,7 @@ window.__ModuleLoader__.load({
       useWorkspaces,
       useSessions,
       useSessionStatus,
+      useSessionPendingInteraction,
       externalPinSession,
       externalUnpinSession,
       externalOpenSession,
@@ -2134,7 +2374,21 @@ window.__ModuleLoader__.load({
       const archived = useStandard(useWorkspaces, (state) => state?.archivedSessionIds, EMPTY_WORKSPACES)
       const pinned = useStandard(useWorkspaces, (state) => state?.pinnedSessionIds, EMPTY_WORKSPACES)
       const byId = useStandard(useSessions, (state) => state?.byId, EMPTY_SESSIONS)
-      const statuses = useStandard(useSessionStatus, (state) => state, EMPTY_STATUSES)
+      const currentId = useStandard(useSessions, (state) => state?.current, undefined)
+      /*
+       * DSH 0.2 published one status snapshot; DSH 0.3 replaced it with the
+       * Session summary bits plus a pending-interaction map. Prefer the old
+       * snapshot when it exists, otherwise fold the new feeds into its shape.
+       */
+      const legacyStatuses = useStandard(useSessionStatus, (state) => state, undefined)
+      const pendingInteractions = useStandard(useSessionPendingInteraction, (state) => state, undefined)
+      const derivedStatuses = React.useMemo(
+        () => deriveStatusMap(byId, pendingInteractions),
+        [byId, pendingInteractions],
+      )
+      const statuses = legacyStatuses === null || legacyStatuses === undefined
+        ? derivedStatuses
+        : legacyStatuses
 
       const watchRef = React.useRef(undefined)
       if (watchRef.current === undefined) {
@@ -2178,8 +2432,8 @@ window.__ModuleLoader__.load({
       }, [branches])
 
       const pinnedModel = React.useMemo(
-        () => buildPinnedView(pinned, items, byId, statuses, archived, Date.now()),
-        [pinned, items, byId, statuses, archived],
+        () => buildPinnedView(pinned, items, byId, statuses, archived, Date.now(), currentId),
+        [pinned, items, byId, statuses, archived, currentId],
       )
       const pendingModel = React.useMemo(
         () => buildPendingView(items, byId, statuses, archived),
@@ -2376,6 +2630,12 @@ window.__ModuleLoader__.load({
         syncBranchTitles,
         sessionMark,
         sessionFacts,
+        deriveStatusMap,
+        runningAgents,
+        pinnedStateText,
+        pinnedStateTitle,
+        groupStateCounts,
+        scrollsWithAncestor,
         notificationEvents,
         notificationContent,
         WorkspaceStatus,

@@ -123,11 +123,16 @@ disappears when nothing is unread.
 Pinning is the shipped Harness action (row hover button or the row **…** menu).
 A pinned row is lifted into a **Pinned** section between the panel rows and the
 **Workspaces** header, grouped per workspace with the same 34px folder row, blue
-active-folder color and a small count. Each row shows its live status dot,
-relative time, current-session highlight and a filled **pin icon**; clicking the
-pin unpins immediately, with no restart. A summary line counts pins waiting for
-you or running; the header and groups collapse with remembered state, and the
-section caps its height and scrolls on its own.
+active-folder color and a small count. Each row shows its live status dot, a
+status word — **Running**, **N agents**, **Approval**, **Plan review**,
+**Question** or **Finished** — the relative time, current-session highlight and
+a filled **pin icon**; clicking the pin unpins immediately, with no restart. A
+collapsed workspace group keeps a compact flag per live state, so an approval or
+a running agent is visible without expanding it. A summary line counts pins
+waiting for you, running or recently finished; the header and groups collapse
+with remembered state. On DSH 0.3 the section flows inside the sidebar's own
+scroll area, so pinned rows and the Workspaces tree below scroll together; older
+layouts cap the section and let it scroll on its own.
 
 The pin set is the registry-global `pinnedSessionIds` feed, persisted by the Host
 in the profile workspace registry, so the same pins return after relaunch. Search

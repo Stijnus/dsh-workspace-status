@@ -6,6 +6,37 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## 0.4.3 — 2026-12-13
+
+### Fixed
+
+- **The Pinned section no longer traps the wheel on DSH 0.3.** That shell
+  moved the whole sidebar column into one scroll area and mounts the rail host
+  inside it. The section also opened its own capped scroller with
+  `overscroll-behavior: contain`, so scrolling over the pinned rows stopped
+  there and the Workspaces tree below could not be reached. When an ancestor
+  already scrolls, the rails now flow inside that scroller (no second scroll
+  region); on older layouts the capped scroller is unchanged.
+- **Status works on DSH 0.3 again.** `useSessionStatus` was removed from the
+  client; waiting and unread-completion marks silently disappeared, and with
+  them the Waiting-for-you and Recently-done rails and pinned notifications.
+  The plugin now folds the Session summary's `running`/`completed` bits and the
+  new `useSessionPendingInteraction` map into the status shape its marks read.
+- The grid-row adjustment that claims the sidebar spacer preserves the final
+  track instead of forcing every row to `max-content`.
+
+### Added
+
+- Pinned rows name live work beside the title: **Running**, **N agents** (with
+  the agent names in the tooltip), the waiting reason (**Approval**, **Plan
+  review**, **Question**, **Waiting**) or **Finished**. Idle rows stay silent.
+- Collapsed pinned workspace groups keep a compact status flag per live state,
+  so an approval or a running agent is visible without expanding the group.
+- The Pinned summary line now counts recently finished conversations as well as
+  waiting and running ones.
+- The selected conversation is highlighted from the Session feed's `current`
+  id, not only from the legacy `retainedBy` hint.
+
 ## 0.4.2 — 2026-12-12
 
 ### Changed

@@ -79,16 +79,24 @@ function workspace(workspaceId, title, sessionIds) {
 /**
  * Render the slot entry with the three standard feeds.
  * `statuses` is an object keyed by session id; missing entries mean "unknown".
+ * Pass `statuses: null` to model a DSH 0.3 assembly, where the single status
+ * snapshot is gone and only the Session summaries plus `pending` remain.
  */
-function render(component, { items = [], archived = [], pinned = [], sessions = {}, statuses = {} }) {
+function render(component, {
+  items = [], archived = [], pinned = [], sessions = {}, statuses = {}, pending = {}, current,
+}) {
   const workspaces = { items, archivedSessionIds: archived, pinnedSessionIds: pinned }
-  const sessionState = { byId: sessions }
-  const statusMap = new Map(Object.entries(statuses))
-  return component({
+  const sessionState = { byId: sessions, current }
+  const props = {
     useWorkspaces: (selector) => selector(workspaces),
     useSessions: (selector) => selector(sessionState),
-    useSessionStatus: (selector) => selector(statusMap),
-  })
+    useSessionPendingInteraction: (selector) => selector(new Map(Object.entries(pending))),
+  }
+  if (statuses !== null) {
+    const statusMap = new Map(Object.entries(statuses))
+    props.useSessionStatus = (selector) => selector(statusMap)
+  }
+  return component(props)
 }
 
 function nodes(tree, out = []) {
@@ -983,4 +991,168 @@ test('the rails render pending, then active, then recently done, then pinned', (
   assert.ok(pendingIndex < activeIndex, 'pending attention sits above active work')
   assert.ok(activeIndex < recentIndex, 'active work sits above recently done')
   assert.ok(recentIndex < pinnedIndex, 'recently done sits above the pinned set')
+})
+
+test('the DSH 0.3 feeds rebuild the status map the marks expect', () => {
+  const { module } = loadClient()
+  const { deriveStatusMap } = module.__test
+  const sessions = {
+    run: { id: 'run', running: true, completed: false },
+    wait: { id: 'wait', running: true, completed: false },
+    done: { id: 'done', running: false, completed: true },
+    idle: { id: 'idle', running: false },
+  }
+  const pending = new Map([['wait', { key: 'wait:approval', kind: 'approval', sessionId: 'wait' }]])
+  const statuses = deriveStatusMap(sessions, pending)
+  assert.equal(statuses.get('run').running, true)
+  assert.equal(statuses.get('run').completionUnread, false)
+  assert.equal(statuses.get('run').pendingInteraction, undefined)
+  assert.equal(statuses.get('wait').pendingInteraction.kind, 'approval')
+  assert.equal(statuses.get('done').completionUnread, true)
+  assert.equal(statuses.has('idle'), true)
+  assert.equal(deriveStatusMap(undefined, undefined).size, 0)
+  // An interaction without a kind is still an interaction.
+  assert.equal(
+    deriveStatusMap({ s1: { running: false } }, new Map([['s1', { key: 'k', sessionId: 's1' }]]))
+      .get('s1').pendingInteraction.kind,
+    'default',
+  )
+})
+
+test('a sidebar that already scrolls makes the rails flow instead of nesting a scroller', () => {
+  const { module } = loadClient()
+  const { scrollsWithAncestor } = module.__test
+  const styles = {
+    scrollArea: { overflowY: 'auto' },
+    plain: { overflowY: 'visible' },
+    hidden: { overflowY: 'hidden' },
+  }
+  const stylesheet = (element) => styles[element.name]
+  const label = (name, parent = null) => ({ name, parentElement: parent })
+  const scrollArea = label('scrollArea')
+  const pinned = label('pinned', scrollArea)
+  assert.equal(scrollsWithAncestor(pinned, stylesheet), true)
+  const plain = label('plain', label('hidden'))
+  assert.equal(scrollsWithAncestor(label('host', plain), stylesheet), false)
+  assert.equal(scrollsWithAncestor(null, stylesheet), false)
+})
+
+test('pinned rows name live work, the reason it waits and running agents', () => {
+  const { module } = loadClient()
+  const { buildPinnedView, pinnedStateText, pinnedStateTitle, groupStateCounts } = module.__test
+  const items = [workspace('w1', 'api', ['run', 'wait', 'done', 'idle'])]
+  const sessions = {
+    run: { id: 'run', displayTitle: 'Runner', updatedAt: PIN_NOW, running: true },
+    wait: { id: 'wait', displayTitle: 'Waiting', updatedAt: PIN_NOW, running: true },
+    done: { id: 'done', displayTitle: 'Done', updatedAt: PIN_NOW, running: false },
+    idle: { id: 'idle', displayTitle: 'Idle', updatedAt: PIN_NOW, running: false },
+    child: {
+      id: 'child', displayTitle: 'Helper', updatedAt: 0, running: true,
+      origin: 'subagent', parentId: 'run',
+    },
+  }
+  const statuses = new Map([
+    ['run', { running: true }],
+    ['wait', { running: true, pendingInteraction: { kind: 'question' } }],
+    ['done', { running: false, completionUnread: true }],
+    ['idle', { running: false }],
+  ])
+  const view = buildPinnedView(['run', 'wait', 'done', 'idle'], items, sessions, statuses, [], PIN_NOW)
+  const [run, wait, done, idle] = view.groups[0].sessions
+  assert.equal(run.agents.length, 1)
+  assert.equal(run.agents[0].title, 'Helper')
+  assert.equal(pinnedStateText(run), '1 agent')
+  assert.equal(pinnedStateTitle(run), '1 agent · Agents: Helper')
+  assert.equal(pinnedStateText(wait), 'Question')
+  assert.equal(pinnedStateText(done), 'Finished')
+  assert.equal(pinnedStateText(idle), '')
+  const counts = groupStateCounts(view.groups[0])
+  assert.equal(counts.waiting, 1)
+  assert.equal(counts.running, 1)
+  assert.equal(counts.done, 1)
+})
+
+test('the selected conversation is highlighted without the legacy retainedBy hint', () => {
+  const { module } = loadClient()
+  const { buildPinnedView } = module.__test
+  const view = buildPinnedView(
+    ['s1', 's2'],
+    [workspace('w1', 'api', ['s1', 's2'])],
+    {
+      s1: { id: 's1', displayTitle: 'One', updatedAt: PIN_NOW, running: false },
+      s2: { id: 's2', displayTitle: 'Two', updatedAt: PIN_NOW, running: false },
+    },
+    undefined, [], PIN_NOW, 's2',
+  )
+  assert.equal(view.groups[0].sessions[0].current, false)
+  assert.equal(view.groups[0].sessions[1].current, true)
+  assert.equal(view.groups[0].containsCurrent, true)
+})
+
+test('without the status snapshot the pinned section still shows live states', () => {
+  const { registrations, module } = mountClient()
+  const tree = render(registrations[0].component, {
+    items: [workspace('w1', 'api', ['run', 'wait', 'done'])],
+    pinned: ['run', 'wait', 'done'],
+    sessions: {
+      run: { id: 'run', displayTitle: 'Runner', updatedAt: PIN_NOW, running: true },
+      wait: { id: 'wait', displayTitle: 'Waiting', updatedAt: PIN_NOW, running: true },
+      done: { id: 'done', displayTitle: 'Done', updatedAt: PIN_NOW, running: false, completed: true },
+    },
+    statuses: null,
+    pending: { wait: { kind: 'plan-review' } },
+    current: 'run',
+  })
+  const model = nodes(tree).find((node) => node.type === module.__test.PinnedSection).props.model
+  const byId = model.groups[0].sessions
+  assert.equal(byId[0].mark, 'ongoing')
+  assert.equal(byId[0].current, true)
+  assert.equal(byId[1].mark, 'warning')
+  assert.equal(byId[1].pendingKind, 'plan-review')
+  assert.equal(byId[2].mark, 'done')
+  // The workspace row aggregates the same derived facts.
+  assert.match(srText(tree), /1 waiting for you/)
+  assert.match(srText(tree), /1 running/)
+  assert.match(srText(tree), /1 recently finished/)
+  // The rail host can flow inside a shell that already scrolls.
+  assert.ok(styleText(tree).includes('[data-scroll="outer"]'))
+})
+
+test('the pinned section prints status text and group flags for live work', () => {
+  const { module } = loadClient()
+  const { PinnedSection, buildPinnedView } = module.__test
+  const items = [workspace('w1', 'api', ['run', 'wait'])]
+  const sessions = {
+    run: { id: 'run', displayTitle: 'Runner', updatedAt: PIN_NOW, running: true },
+    wait: { id: 'wait', displayTitle: 'Waiting', updatedAt: PIN_NOW, running: true },
+  }
+  const statuses = new Map([
+    ['run', { running: true }],
+    ['wait', { running: true, pendingInteraction: { kind: 'approval' } }],
+  ])
+  const model = buildPinnedView(['run', 'wait'], items, sessions, statuses, [], PIN_NOW)
+  const tree = PinnedSection({ model, openSession() {}, unpinSession() {} })
+  const labels = nodes(tree)
+    .filter((node) => node.props?.className === 'dsws-pinned-status')
+    .map((node) => node.children.join(''))
+  assert.deepEqual(labels, ['Running', 'Approval'])
+  const flags = nodes(tree)
+    .filter((node) => node.props?.className === 'dsws-pinned-group-flag')
+    .map((node) => node.props['data-tone'])
+  assert.deepEqual(flags.sort(), ['ongoing', 'warning'])
+  const segments = nodes(tree)
+    .filter((node) => node.props?.className === 'dsws-statusbar-seg')
+    .map((node) => node.children.join(''))
+  assert.ok(segments.some((text) => /1 waiting for you/.test(text)))
+  assert.ok(segments.some((text) => /1 running/.test(text)))
+  // Collapsing the group keeps the flags: they are the only live signal then.
+  const header = nodes(tree).find((node) => node.props?.className === 'dsws-pinned-group-head')
+  assert.equal(header.props['aria-expanded'], 'true')
+  assert.match(header.props['aria-label'], /1 waiting for you/)
+  assert.match(header.props['aria-label'], /1 running/)
+  const rowTitles = nodes(tree)
+    .filter((node) => node.props?.className === 'dsws-pinned-row')
+    .map((node) => node.props.title)
+  assert.ok(rowTitles.some((title) => /Runner · Running/.test(title)))
+  assert.ok(rowTitles.some((title) => /Waiting · Approval/.test(title)))
 })
