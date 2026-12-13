@@ -6,6 +6,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## 0.4.4 — 2026-12-13
+
+### Changed
+
+- Release automation runs on Node 24 actions — `actions/checkout@v5` and
+  `actions/setup-node@v5` — clearing the Node 20 deprecation on every workflow.
+- The release workflow now accepts a manual dispatch that runs the full check
+  set, reports whether the version is already on npm, and never publishes or
+  purges.
+
 ## 0.4.3 — 2026-12-13
 
 ### Fixed
