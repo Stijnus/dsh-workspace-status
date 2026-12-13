@@ -44,9 +44,11 @@
  * description of workspace activity, and the portal host.
  *
  * Data comes from the same public feeds the browser itself reads:
- * `useWorkspaces` (items, archive set, pin set), `useSessions` (summaries,
- * including subagent rows) and `useSessionStatus` (running / pendingInteraction
- * / completionUnread). Pin, unpin and open are the shipped client services
+ * `useWorkspaces` (items, archive set, pin set) and `useSessions` (summaries,
+ * including subagent rows and the current id). DSH 0.2 exposed status through
+ * `useSessionStatus`; DSH 0.3 removed that snapshot, so the client folds the
+ * summary's running/completed bits and `useSessionPendingInteraction` into the
+ * same shape. Pin, unpin and open are the shipped client services
  * (`ctx.workspaces`, `ctx.uiWorkspace`).
  */
 

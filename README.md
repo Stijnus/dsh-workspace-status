@@ -172,11 +172,11 @@ web push, and none for unpinned sessions.
 
 ## Install
 
-Requires Harness `>=0.2.1-rc.2 <0.4.0-0` (developed and verified against
-`0.2.1-rc.3`) on the Web and Desktop clients. Node `>=22.18.0` is needed for the
-build-free package and its tests. There are no host services, no plugin settings
-and no model-visible tools or prompt changes; pins are the shipped Workspace
-registry pin set.
+Requires Harness `>=0.2.1-rc.2 <0.4.0-0` on the Web and Desktop clients. The DSH
+0.3 sidebar feeds are supported from `0.4.3`; older 0.2.x layouts keep their
+capped pinned scroller. Node `>=22.18.0` is needed for the build-free package and
+its tests. There are no host services, no plugin settings and no model-visible
+tools or prompt changes; pins are the shipped Workspace registry pin set.
 
 ```sh
 dsh plugin --profile <profile> add dsh-workspace-status
@@ -243,8 +243,10 @@ pins remain the shipped registry state.
   a portal anchor, and adds no control at the foot. It also registers the quiet
   **Star the suite** link in Settings → General.
 - **Data** — the marks read the feeds the browser already uses: `useWorkspaces`
-  (`items`, `archivedSessionIds`, `pinnedSessionIds`), `useSessions` (`byId`) and
-  `useSessionStatus` (`running`, `pendingInteraction`, `completionUnread`).
+  (`items`, `archivedSessionIds`, `pinnedSessionIds`) and `useSessions` (`byId`,
+  `current`). DSH 0.2 supplied status through `useSessionStatus`; DSH 0.3
+  removed it, so the plugin folds each Session summary's `running`/`completed`
+  bits plus `useSessionPendingInteraction` into the same status shape.
 - **Marks** — activity is aggregated per workspace with the shipped precedence;
   a running subagent counts as its parent's activity, archived sessions are
   skipped and sessions outside any workspace land in the ungrouped bucket. The
@@ -366,6 +368,9 @@ Pinned section:
    with its own count. Collapse the header or a group and reload: the state
    persists.
 3. Restart the Harness — the same pins are listed again from the registry.
+4. On DSH 0.3, scroll with the pointer over the Pinned rows — the Workspaces tree
+   below follows in the same sidebar scroller, and each pinned row names its live
+   state (**Running**, **N agents**, a waiting reason, or **Finished**).
 
 Pinned notifications:
 
