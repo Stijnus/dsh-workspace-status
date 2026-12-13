@@ -4,3 +4,6 @@ node_modules/
 
 # local verification artifacts (screenshots of the running app)
 .verification/
+
+# QA sweep runs (local screenshots and reports)
+qa-runs/
