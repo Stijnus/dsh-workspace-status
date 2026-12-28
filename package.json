@@ -1,7 +1,7 @@
 {
   "name": "dsh-workspace-status",
-  "version": "0.4.4",
-  "description": "Workspace status marks, a pinned-conversation section and pinned-only notifications for the DeepSeek Harness sidebar.",
+  "version": "0.5.0",
+  "description": "Workspace status marks & folder badges, Waiting/Active/Recently done rails, compact sidebar status bar, Pinned section, all-conversation notifications and Settings card for DeepSeek Harness.",
   "author": "stijnus",
   "type": "module",
   "license": "MIT",
@@ -57,7 +57,8 @@
         "@deepseek-ai/dsh-client-locale",
         "@deepseek-ai/dsh-client-ui-sidebar",
         "@deepseek-ai/dsh-client-ui-workspace",
-        "@deepseek-ai/dsh-client-ui-session"
+        "@deepseek-ai/dsh-client-ui-session",
+        "@deepseek-ai/dsh-client-ui-session-status"
       ]
     },
     "compatibility": {
@@ -65,8 +66,8 @@
     },
     "catalog": {
       "summary": {
-        "en": "Workspace status marks, Waiting for you / Active now / Recently done rails above the sidebar list, a pinned-conversation section and pinned-only notifications.",
-        "zh": "侧边栏工作区状态标记、列表上方的「等待你处理」「当前活动」与「最近完成」区、已置顶会话区，以及仅针对置顶会话的通知。"
+        "en": "Workspace status marks & multi-session badges, compact sidebar status bar, Waiting/Active/Recently done rails with quick actions, Pinned section, configurable all-conversation notifications, and a Settings → General card.",
+        "zh": "侧边栏工作区状态标记与多会话计数徽标、紧凑状态栏、带快捷操作的「等待你处理 / 当前活动 / 最近完成」区、已置顶会话区、可配置的全会话通知，以及「设置 → 通用」配置卡片。"
       },
       "category": "ui"
     }

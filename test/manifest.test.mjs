@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import vm from 'node:vm'
 import { readFile, stat } from 'node:fs/promises'
 
 const root = new URL('../', import.meta.url)
@@ -27,6 +28,7 @@ test('package.json describes one self-contained bundle', async () => {
     '@deepseek-ai/dsh-client-ui-sidebar',
     '@deepseek-ai/dsh-client-ui-workspace',
     '@deepseek-ai/dsh-client-ui-session',
+    '@deepseek-ai/dsh-client-ui-session-status',
   ]) {
     assert.ok(pkg.dsh.client.inject.includes(id), `${id} is injected`)
   }
@@ -112,8 +114,33 @@ test('locale dictionaries cover the same keys', async () => {
     'notify.waiting.body',
     'notify.finished.title',
     'notify.finished.body',
+    'notify.failed.title',
+    'notify.failed.body',
+    'notify.dismiss',
+    'star.suite',
+    'activity.failed',
+    'recent.failed',
   ]) {
     assert.equal(typeof en[key], 'string', `en.${key}`)
     assert.equal(typeof zh[key], 'string', `zh.${key}`)
   }
+
+  // Verify exact parity with client.js built-in DICTIONARIES (excluding locale meta).
+  let definition
+  const clientSrc = await text('client.js')
+  vm.runInNewContext(clientSrc, {
+    window: { __ModuleLoader__: { load(v) { definition = v } } },
+    localStorage: undefined,
+    document: undefined,
+    navigator: undefined,
+    console,
+  })
+  const mod = definition.factory((name) => {
+    if (name === 'react') return { createElement: () => null }
+    if (name === 'react-dom') return { createPortal: (c) => c }
+    throw new Error(`unexpected require: ${name}`)
+  })
+  const localeKeys = Object.keys(en).filter((k) => k !== 'meta').sort()
+  assert.deepEqual(Object.keys(mod.__test.DICTIONARIES.en).sort(), localeKeys)
+  assert.deepEqual(Object.keys(mod.__test.DICTIONARIES.zh).sort(), localeKeys)
 })

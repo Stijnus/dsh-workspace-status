@@ -76,6 +76,15 @@ function workspace(workspaceId, title, sessionIds) {
   return { workspaceId, title, path: `/${workspaceId}`, sessionIds }
 }
 
+/** Unwrap the keyed WorkspaceStatusHost wrapper when invoking the slot component directly. */
+function invokeSlot(component, props) {
+  const first = component(props)
+  if (first !== null && typeof first === 'object' && typeof first.type === 'function') {
+    return first.type(first.props)
+  }
+  return first
+}
+
 /**
  * Render the slot entry with the three standard feeds.
  * `statuses` is an object keyed by session id; missing entries mean "unknown".
@@ -83,11 +92,12 @@ function workspace(workspaceId, title, sessionIds) {
  * snapshot is gone and only the Session summaries plus `pending` remain.
  */
 function render(component, {
-  items = [], archived = [], pinned = [], sessions = {}, statuses = {}, pending = {}, current,
+  items = [], archived = [], pinned = [], sessions = {}, statuses = {}, pending = {}, current, projections, wide,
 }) {
   const workspaces = { items, archivedSessionIds: archived, pinnedSessionIds: pinned }
-  const sessionState = { byId: sessions, current }
+  const sessionState = { byId: sessions, current, projectionsBySession: projections }
   const props = {
+    wide,
     useWorkspaces: (selector) => selector(workspaces),
     useSessions: (selector) => selector(sessionState),
     useSessionPendingInteraction: (selector) => selector(new Map(Object.entries(pending))),
@@ -96,7 +106,7 @@ function render(component, {
     const statusMap = new Map(Object.entries(statuses))
     props.useSessionStatus = (selector) => selector(statusMap)
   }
-  return component(props)
+  return invokeSlot(component, props)
 }
 
 function nodes(tree, out = []) {
@@ -125,18 +135,21 @@ function srText(tree) {
 
 const NOW = Date.now()
 
-test('the module registers the footer entry and the quiet star-suite settings link', () => {
+test('the module registers the footer entry, the settings card, and the quiet star-suite settings link', () => {
   const { definition, module, registrations } = mountClient()
   assert.equal(definition.id, 'dsh-workspace-status')
   assert.equal(typeof definition.factory, 'function')
   assert.equal(module.name, 'workspace-status')
   assert.equal(module.inject.length, 1)
   assert.equal(module.inject[0], 'slots')
-  assert.equal(registrations.length, 2)
+  assert.equal(registrations.length, 3)
   const footer = registrations.find((entry) => entry.spec.name === 'sidebar.footer.action')
   assert.ok(footer, 'the footer entry is registered')
   assert.equal(footer.spec.id, 'workspace-status')
   assert.equal(typeof footer.spec.order, 'number')
+  const settingsGroup = registrations.find((entry) => entry.spec.name === 'settings.general.group')
+  assert.ok(settingsGroup, 'the Workspace Status settings card registers in Settings -> General')
+  assert.equal(settingsGroup.spec.id, 'workspace-status')
   const star = registrations.find((entry) => entry.spec.name === 'settings.general.item')
   assert.ok(star, 'the quiet star link registers as a settings item')
   assert.equal(star.spec.id, 'workspace-status-star')
@@ -145,7 +158,7 @@ test('the module registers the footer entry and the quiet star-suite settings li
 
 test('renders nothing visible when the standard hooks are absent', () => {
   const { registrations } = mountClient()
-  const tree = registrations[0].component({})
+  const tree = invokeSlot(registrations[0].component, {})
   assert.ok(!styleText(tree).includes('::after'))
   assert.equal(srText(tree), null)
 })
@@ -1155,4 +1168,682 @@ test('the pinned section prints status text and group flags for live work', () =
     .map((node) => node.props.title)
   assert.ok(rowTitles.some((title) => /Runner · Running/.test(title)))
   assert.ok(rowTitles.some((title) => /Waiting · Approval/.test(title)))
+})
+
+test('WorkspaceStatusHost re-keys WorkspaceStatus when standard hooks arrive asynchronously', () => {
+  const { registrations, module } = mountClient()
+  const hostComponent = registrations[0].component
+  const first = hostComponent({
+    useWorkspaces: (sel) => sel({ items: [], archivedSessionIds: [], pinnedSessionIds: [] }),
+    useSessions: (sel) => sel({ byId: {} }),
+  })
+  const second = hostComponent({
+    useWorkspaces: (sel) => sel({ items: [], archivedSessionIds: [], pinnedSessionIds: [] }),
+    useSessions: (sel) => sel({ byId: {} }),
+    useSessionStatus: (sel) => sel(new Map()),
+  })
+  assert.equal(first.type, module.__test.WorkspaceStatus)
+  assert.equal(second.type, module.__test.WorkspaceStatus)
+  assert.equal(first.props.key, '1100')
+  assert.equal(second.props.key, '1110')
+  assert.notEqual(first.props.key, second.props.key, 'changing hook presence must remount cleanly instead of violating Rules of Hooks')
+})
+
+test('computeGridTemplateRows preserves fluid row 4 instead of freezing pixels', () => {
+  const { module } = loadClient()
+  const { computeGridTemplateRows } = module.__test
+  // DSH 0.3 scrolling .scrollArea: row 4 stays max-content, row 3 uses minmax(2px, max-content).
+  assert.equal(
+    computeGridTemplateRows('8px 104px 2px 36px', true),
+    '8px max-content minmax(2px, max-content) max-content',
+  )
+  // DSH 0.2.2 non-scrolling grid: row 4 stays minmax(0, 1fr).
+  assert.equal(
+    computeGridTemplateRows('8px 104px 4px 520px', false),
+    '8px max-content minmax(4px, max-content) minmax(0, 1fr)',
+  )
+  // Already wide row 3 or non-4-track grids are left untouched.
+  assert.equal(computeGridTemplateRows('8px 104px 120px 520px', true), null)
+  assert.equal(computeGridTemplateRows('8px 104px', true), null)
+})
+
+test('isSidebarCollapsed uses wide prop and falls back to ancestor _collapsed class', () => {
+  const { module } = loadClient()
+  const { isSidebarCollapsed } = module.__test
+  const rootCollapsed = { classList: ['kB3qhq_root', 'kB3qhq_collapsed'], parentElement: null }
+  const scrollRegion = { classList: ['kB3qhq_scrollRegion'], parentElement: rootCollapsed }
+  const scrollArea = { classList: ['kB3qhq_scrollArea'], parentElement: scrollRegion }
+  const regionArea = { classList: ['kB3qhq_regionArea'], parentElement: scrollArea }
+
+  assert.equal(isSidebarCollapsed(regionArea, false), true)
+  assert.equal(isSidebarCollapsed(regionArea, true), false)
+  // Without explicit wide prop, detects _collapsed two ancestors up on .root.
+  assert.equal(isSidebarCollapsed(regionArea, undefined), true)
+  rootCollapsed.classList = ['kB3qhq_root']
+  assert.equal(isSidebarCollapsed(regionArea, undefined), false)
+})
+
+test('attachPinnedHost handles cold-collapsed launch, expand re-layout, and clean dispose', () => {
+  let definition
+  const makeEl = (tag, classes = [], parent = null) => {
+    const attrs = new Map()
+    const el = {
+      tagName: tag,
+      className: classes.join(' '),
+      classList: [...classes],
+      parentElement: parent,
+      children: [],
+      style: { gridTemplateRows: '' },
+      get nextElementSibling() {
+        if (!this.parentElement) return null
+        const idx = this.parentElement.children.indexOf(this)
+        return idx >= 0 && idx + 1 < this.parentElement.children.length
+          ? this.parentElement.children[idx + 1]
+          : null
+      },
+      insertBefore(child, before) {
+        if (child.parentElement) {
+          const oldIdx = child.parentElement.children.indexOf(child)
+          if (oldIdx >= 0) child.parentElement.children.splice(oldIdx, 1)
+        }
+        child.parentElement = this
+        const idx = this.children.indexOf(before)
+        if (idx >= 0) this.children.splice(idx, 0, child)
+        else this.children.push(child)
+      },
+      remove() {
+        if (!this.parentElement) return
+        const idx = this.parentElement.children.indexOf(this)
+        if (idx >= 0) this.parentElement.children.splice(idx, 1)
+        this.parentElement = null
+      },
+      getAttribute(name) { return attrs.has(name) ? attrs.get(name) : null },
+      setAttribute(name, value) { attrs.set(name, String(value)) },
+      removeAttribute(name) { attrs.delete(name) },
+    }
+    if (parent) parent.children.push(el)
+    return el
+  }
+
+  let collapsedNow = true
+  const body = makeEl('BODY')
+  const root = makeEl('DIV', ['kB3qhq_root', 'kB3qhq_collapsed'], body)
+  const scrollRegion = makeEl('DIV', ['kB3qhq_scrollRegion'], root)
+  const scrollArea = makeEl('DIV', ['kB3qhq_scrollArea'], scrollRegion)
+  const regionArea = makeEl('DIV', ['kB3qhq_regionArea'], scrollArea)
+
+  const document = {
+    body,
+    documentElement: { lang: 'en' },
+    querySelector(sel) { return sel.includes('_regionArea') ? regionArea : null },
+    createElement(tag) { return makeEl(tag.toUpperCase()) },
+  }
+  const window = {
+    __ModuleLoader__: { load(v) { definition = v } },
+    getComputedStyle(el) {
+      if (el === scrollArea) {
+        return collapsedNow
+          ? { display: 'flex', overflowY: 'visible', gridTemplateRows: '' }
+          : { display: 'grid', overflowY: 'auto', gridTemplateRows: '8px 104px 2px 36px' }
+      }
+      return { display: 'flex', overflowY: 'visible' }
+    },
+  }
+  class FakeObserver {
+    observe() {}
+    disconnect() {}
+  }
+  vm.runInNewContext(source, { window, document, MutationObserver: FakeObserver, localStorage: undefined, navigator: undefined, console })
+  const mod = definition.factory((name) => {
+    if (name === 'react') return makeReact()
+    if (name === 'react-dom') return { createPortal: (c) => c }
+    throw new Error(`unexpected require: ${name}`)
+  })
+
+  // Launch collapsed: host is hidden in rail mode, scrollArea not mutated yet.
+  const handle = mod.__test.attachPinnedHost({}, false)
+  assert.ok(handle)
+  assert.equal(handle.host.getAttribute('data-rail'), 'true')
+  assert.equal(handle.host.getAttribute('data-scroll'), null)
+  assert.equal(scrollArea.style.gridTemplateRows, '')
+
+  // Expand sidebar: host reveals, detects outer scroller, sets grid cell, preserves max-content row 4.
+  collapsedNow = false
+  root.classList = ['kB3qhq_root']
+  handle.sync(true)
+  assert.equal(handle.host.getAttribute('data-rail'), 'false')
+  assert.equal(handle.host.getAttribute('data-scroll'), 'outer')
+  assert.equal(handle.host.style.gridColumn, '2')
+  assert.equal(handle.host.style.gridRow, '3')
+  assert.equal(scrollArea.style.gridTemplateRows, '8px max-content minmax(2px, max-content) max-content')
+
+  // Collapse again: host hides cleanly.
+  collapsedNow = true
+  root.classList = ['kB3qhq_root', 'kB3qhq_collapsed']
+  handle.sync(false)
+  assert.equal(handle.host.getAttribute('data-rail'), 'true')
+
+  // Dispose: restores scrollArea's inline gridTemplateRows and removes host.
+  handle.dispose()
+  assert.equal(scrollArea.style.gridTemplateRows, '')
+  assert.equal(handle.host.parentElement, null)
+})
+
+test('side conversations are excluded from marks, rails, pinned and branch markers', () => {
+  const { module } = loadClient()
+  const { deriveActivity, buildPinnedView, buildPendingView, buildActiveView, buildRecentView, branchRows } = module.__test
+  const items = [workspace('w1', 'API', ['s1'])]
+  const sessions = {
+    s1: { id: 's1', displayTitle: 'Main', updatedAt: NOW, running: false },
+    side1: { id: 'side1', displayTitle: 'Side chat', updatedAt: NOW, running: true, origin: 'side', parentId: 's1' },
+    sub1: { id: 'sub1', displayTitle: 'Worker', updatedAt: 0, running: false, origin: 'subagent', parentId: 's1' },
+    fork1: { id: 'fork1', displayTitle: 'Fork', updatedAt: NOW, running: false, parentId: 's1' },
+  }
+  const statuses = new Map([
+    ['s1', { running: false, completionUnread: false }],
+    ['side1', { running: true, pendingInteraction: { kind: 'approval' }, completionUnread: true }],
+  ])
+  const watch = { running: new Set(), stoppedAt: new Map() }
+
+  const act = deriveActivity(items, sessions, statuses, [], NOW, watch)
+  assert.equal(act.marked, 0, 'side session does not mark Ungrouped')
+  assert.equal(buildPinnedView(['side1'], items, sessions, statuses, [], NOW).total, 0)
+  assert.equal(buildPendingView(items, sessions, statuses, []).total, 0)
+  assert.equal(buildActiveView(items, sessions, statuses, [], []).total, 0)
+  assert.equal(buildRecentView(items, sessions, new Map([['side1', { running: false, completionUnread: true }]]), [], [], watch, NOW).total, 0)
+
+  const branches = branchRows(sessions)
+  assert.deepEqual([...branches.keys()], ['fork1'], 'only real forks/rewinds get branch rules, not subagents or side chats')
+})
+
+test('external subagents in subagentCatalog keep their parent marked running', () => {
+  const { module } = loadClient()
+  const { deriveActivity, buildActiveView, buildPinnedView } = module.__test
+  const items = [workspace('w1', 'API', ['p1'])]
+  const sessions = {
+    p1: { id: 'p1', displayTitle: 'Parent', updatedAt: NOW, running: false },
+  }
+  const projections = {
+    p1: {
+      values: {
+        subagentCatalog: [
+          { id: 'ext-1', mode: 'external', label: 'External Coder', createdAt: NOW },
+        ],
+      },
+    },
+  }
+  const statuses = new Map([
+    ['p1', { running: false, completionUnread: false }],
+    ['ext-1', { running: true }],
+  ])
+  const watch = { running: new Set(), stoppedAt: new Map() }
+
+  const act = deriveActivity(items, sessions, statuses, [], NOW, watch, projections)
+  assert.deepEqual([...act.running], ['w1'])
+
+  const active = buildActiveView(items, sessions, statuses, [], [], undefined, projections)
+  assert.equal(active.total, 1)
+  assert.equal(active.entries[0].agents.length, 1)
+  assert.equal(active.entries[0].agents[0].title, 'External Coder')
+
+  const pinned = buildPinnedView(['p1'], items, sessions, statuses, [], NOW, undefined, projections)
+  assert.equal(pinned.groups[0].sessions[0].mark, 'ongoing')
+  assert.equal(pinned.groups[0].sessions[0].agents[0].title, 'External Coder')
+})
+
+test('currentRowSessionId walks up subagent and side lineage for selection highlights', () => {
+  const { module } = loadClient()
+  const { currentRowSessionId, buildPinnedView, buildPendingView, buildActiveView, buildRecentView } = module.__test
+  const items = [workspace('w1', 'API', ['p1'])]
+  const sessions = {
+    p1: { id: 'p1', displayTitle: 'Parent', updatedAt: NOW, running: true, retainedBy: {} },
+    sub1: { id: 'sub1', displayTitle: 'Child', updatedAt: 0, running: true, origin: 'subagent', parentId: 'p1', retainedBy: { mainView: 1 } },
+  }
+  assert.equal(currentRowSessionId(sessions), 'p1')
+  const statuses = new Map([['p1', { running: true, pendingInteraction: { kind: 'approval' } }]])
+  assert.equal(buildPinnedView(['p1'], items, sessions, statuses, [], NOW).groups[0].sessions[0].current, true)
+  assert.equal(buildPendingView(items, sessions, statuses, []).entries[0].current, true)
+  assert.equal(buildActiveView(items, sessions, new Map([['p1', { running: true }]]), [], []).entries[0].current, true)
+  const settledSessions = {
+    p1: { ...sessions.p1, running: false },
+    sub1: { ...sessions.sub1, running: false },
+  }
+  assert.equal(
+    buildRecentView(items, settledSessions, new Map([['p1', { running: false, completionUnread: true }]]), [], [], { running: new Set(), stoppedAt: new Map() }, NOW).entries[0].current,
+    true,
+  )
+})
+
+test('split-frame finish preserves observed stop time when completionUnread arrives after running stops', () => {
+  const { module } = loadClient()
+  const { deriveActivity, buildRecentView, FINISHED_WINDOW_MS } = module.__test
+  const items = [workspace('w1', 'API', ['long1'])]
+  const oldPromptTime = NOW - 3 * 60 * 60 * 1000
+  const sessions = {
+    long1: { id: 'long1', displayTitle: 'Long run', updatedAt: oldPromptTime, running: true },
+  }
+  const watch = { running: new Set(), stoppedAt: new Map() }
+
+  // Frame 1: running
+  deriveActivity(items, sessions, new Map([['long1', { running: true, completionUnread: false }]]), [], NOW - 5000, watch)
+  assert.ok(watch.running.has('long1'))
+
+  // Frame 2: running flips false BEFORE completionUnread arrives
+  const stoppedTime = NOW - 1000
+  const mid = deriveActivity(items, { long1: { ...sessions.long1, running: false } }, new Map([['long1', { running: false, completionUnread: false }]]), [], stoppedTime, watch)
+  assert.equal(mid.marked, 0)
+  assert.equal(watch.stoppedAt.get('long1'), stoppedTime)
+
+  // Frame 3: completionUnread arrives 1s later
+  const doneStatuses = new Map([['long1', { running: false, completionUnread: true }]])
+  const after = deriveActivity(items, { long1: { ...sessions.long1, running: false } }, doneStatuses, [], NOW, watch)
+  assert.deepEqual([...after.done], ['w1'])
+  assert.equal(after.nextExpiryAt, stoppedTime + FINISHED_WINDOW_MS)
+
+  const recent = buildRecentView(items, { long1: { ...sessions.long1, running: false } }, doneStatuses, [], [], watch, NOW)
+  assert.equal(recent.total, 1)
+  assert.equal(recent.entries[0].finishedAt, stoppedTime)
+  assert.equal(recent.nextExpiryAt, stoppedTime + FINISHED_WINDOW_MS)
+})
+
+test('completionFailed renders distinct error mark, label, workspace dot and notification copy', () => {
+  const { module } = loadClient()
+  const { deriveActivity, rowCss, describe, buildRecentView, buildPinnedView, pinnedStateText, groupStateCounts, notificationContent } = module.__test
+  const items = [workspace('w1', 'API', ['f1', 'd1'])]
+  const sessions = {
+    f1: { id: 'f1', displayTitle: 'Broken deploy', updatedAt: NOW - 60_000, running: false },
+    d1: { id: 'd1', displayTitle: 'Good deploy', updatedAt: NOW - 60_000, running: false },
+  }
+  const statuses = new Map([
+    ['f1', { running: false, completionUnread: true, completionFailed: true }],
+    ['d1', { running: false, completionUnread: true, completionFailed: false }],
+  ])
+  const watch = { running: new Set(), stoppedAt: new Map() }
+
+  // Error outranks normal done on the same workspace folder.
+  const act = deriveActivity(items, sessions, statuses, [], NOW, watch)
+  assert.deepEqual([...act.error], ['w1'])
+  assert.deepEqual([...act.done], [])
+  assert.equal(act.totals.error, 1)
+  assert.equal(act.totals.done, 1)
+  assert.ok(rowCss(act).includes('--dsw-alias-state-error-primary'))
+  assert.match(describe(act), /1 failed/)
+
+  const recent = buildRecentView(items, sessions, statuses, [], [], watch, NOW)
+  const failedRecent = recent.entries.find((e) => e.id === 'f1')
+  assert.equal(failedRecent.mark, 'error')
+  assert.equal(failedRecent.failed, true)
+
+  const pinned = buildPinnedView(['f1'], items, sessions, statuses, [], NOW)
+  const entry = pinned.groups[0].sessions[0]
+  assert.equal(entry.mark, 'error')
+  assert.equal(entry.completionFailed, true)
+  assert.equal(pinnedStateText(entry), 'Failed')
+  assert.equal(groupStateCounts(pinned.groups[0]).error, 1)
+
+  const notif = notificationContent({ type: 'finished', session: entry })
+  assert.match(notif.title, /Broken deploy failed/)
+  assert.match(notif.body, /Ended with an error/)
+  assert.match(notif.tag, /:failed$/)
+})
+
+test('branchCss guards ::before against dropBefore drag-and-drop markers', () => {
+  const { module } = loadClient()
+  const { branchRows, branchCss } = module.__test
+  const css = branchCss(branchRows({ p1: { displayTitle: 'P' }, c1: { displayTitle: 'C', parentId: 'p1' } }))
+  assert.ok(css.includes('[data-row-key="session:c1"]:not([class*="dropBefore"])::before'))
+})
+
+test('notificationEvents duck-types cross-realm Map inputs and StarSuiteSetting drops inline borderBottom', () => {
+  const { module } = loadClient()
+  const { notificationEvents, StarSuiteSetting } = module.__test
+  const foreignMap = { get: (id) => (id === 's1' ? { pendingKind: null, running: true, completionUnread: false } : undefined) }
+  const res = notificationEvents(foreignMap, [
+    { id: 's1', title: 'Job', workspace: 'API', pendingKind: null, running: false, completionUnread: true },
+  ])
+  assert.equal(res.events.length, 1)
+  assert.equal(res.events[0].type, 'finished')
+
+  const starTree = StarSuiteSetting()
+  assert.equal(starTree.props.style.borderBottom, undefined, 'GeneralSection owns card row dividers')
+})
+
+test('PinnedSection bell toggle can turn notifications off even if permission stays default', async () => {
+  let definition
+  let resolvePermission
+  const NotificationStub = function NotificationStub() {}
+  NotificationStub.permission = 'default'
+  NotificationStub.requestPermission = () => new Promise((resolve) => { resolvePermission = resolve })
+
+  const store = new Map()
+  const localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => { store.set(k, String(v)) },
+    removeItem: (k) => { store.delete(k) },
+  }
+  const timers = new Map()
+  let nextTimerId = 1
+  const fakeSetTimeout = (fn) => {
+    const id = nextTimerId++
+    timers.set(id, fn)
+    return id
+  }
+  const fakeClearTimeout = (id) => {
+    timers.delete(id)
+  }
+  const window = { __ModuleLoader__: { load(v) { definition = v } } }
+  vm.runInNewContext(source, {
+    window,
+    localStorage,
+    Notification: NotificationStub,
+    setTimeout: fakeSetTimeout,
+    clearTimeout: fakeClearTimeout,
+    document: undefined,
+    navigator: undefined,
+    console,
+  })
+
+  // Stateful hook harness for a single component instance across re-renders.
+  const stateSlots = []
+  const refSlots = []
+  let sIdx = 0
+  let rIdx = 0
+  const statefulReact = {
+    Fragment: Symbol('Fragment'),
+    createElement(type, props, ...children) {
+      return { type, props: props ?? {}, children: children.flat(Infinity) }
+    },
+    useState(initial) {
+      const idx = sIdx++
+      if (stateSlots.length <= idx) stateSlots.push(typeof initial === 'function' ? initial() : initial)
+      const setter = (next) => {
+        stateSlots[idx] = typeof next === 'function' ? next(stateSlots[idx]) : next
+      }
+      return [stateSlots[idx], setter]
+    },
+    useRef(initial) {
+      const idx = rIdx++
+      if (refSlots.length <= idx) refSlots.push({ current: initial })
+      return refSlots[idx]
+    },
+    useEffect() {},
+    useMemo(fn) { return fn() },
+  }
+
+  const mod = definition.factory((name) => {
+    if (name === 'react') return statefulReact
+    if (name === 'react-dom') return { createPortal: (c) => c }
+    throw new Error(`unexpected require: ${name}`)
+  })
+
+  const model = mod.__test.buildPinnedView(
+    ['s1'],
+    [workspace('w1', 'API', ['s1'])],
+    { s1: { id: 's1', displayTitle: 'One', updatedAt: NOW, running: false } },
+    new Map(),
+    [],
+    NOW,
+  )
+  const renderPinned = () => {
+    sIdx = 0
+    rIdx = 0
+    return mod.__test.PinnedSection({ model, openSession() {}, unpinSession() {} })
+  }
+
+  // First click prompts for permission; concurrently toggle sound ON before prompt resolves.
+  const tree1 = renderPinned()
+  const tools1 = nodes(tree1).filter((n) => n.props?.className === 'dsws-pinned-tool')
+  assert.equal(tools1[0].props['aria-pressed'], 'true')
+  tools1[0].props.onClick()
+  tools1[1].props.onClick()
+  // User dismisses OS prompt -> permission stays 'default'.
+  resolvePermission('default')
+  await Promise.resolve()
+  await Promise.resolve()
+
+  const tree2 = renderPinned()
+  const tools2 = nodes(tree2).filter((n) => n.props?.className === 'dsws-pinned-tool')
+  assert.equal(tools2[0].props['aria-pressed'], 'true')
+  assert.equal(tools2[1].props['aria-pressed'], 'true', 'concurrent sound toggle survives permission resolution')
+
+  // Second click turns notifications OFF instead of trapping the user in permission === 'default'.
+  tools2[0].props.onClick()
+  const tree3 = renderPinned()
+  const tools3 = nodes(tree3).filter((n) => n.props?.className === 'dsws-pinned-tool')
+  assert.equal(tools3[0].props['aria-pressed'], 'false')
+  assert.equal(JSON.parse(store.get('dsh-workspace-status/notifications/v1')).enabled, false)
+  assert.equal(JSON.parse(store.get('dsh-workspace-status/notifications/v1')).sound, true)
+})
+
+test('preferences store migrates legacy notification prefs and persists updates', () => {
+  const { module, store } = loadClient({
+    'dsh-workspace-status/notifications/v1': JSON.stringify({ enabled: false, sound: true }),
+  })
+  const { readPrefs, writePrefs } = module.__test
+  const migrated = readPrefs()
+  assert.equal(migrated.notifyScope, 'off')
+  assert.equal(migrated.notifySound, true)
+  assert.equal(migrated.showStatusBar, true)
+  assert.equal(migrated.recentWindowMs, 60 * 60 * 1000)
+
+  const updated = writePrefs({ notifyScope: 'all', recentWindowMs: 4 * 60 * 60 * 1000, showFolderBadges: false })
+  assert.equal(updated.notifyScope, 'all')
+  assert.equal(updated.recentWindowMs, 4 * 60 * 60 * 1000)
+  assert.equal(updated.showFolderBadges, false)
+  assert.equal(JSON.parse(store.get('dsh-workspace-status/prefs/v1')).notifyScope, 'all')
+  assert.equal(JSON.parse(store.get('dsh-workspace-status/notifications/v1')).enabled, true)
+})
+
+test('all-conversation notifications filter cleanly by scope and event triggers', () => {
+  const { module } = loadClient()
+  const { buildNotificationSessions, notificationEvents, filterNotificationEvents } = module.__test
+  const items = [workspace('w1', 'API', ['pinned1', 'unpinned1', 'unpinned2'])]
+  const sessions = {
+    pinned1: { id: 'pinned1', displayTitle: 'Pinned', updatedAt: NOW, running: true },
+    unpinned1: { id: 'unpinned1', displayTitle: 'Unpinned approval', updatedAt: NOW, running: true },
+    unpinned2: { id: 'unpinned2', displayTitle: 'Unpinned fail', updatedAt: NOW, running: true },
+  }
+  const initialStatuses = new Map([
+    ['pinned1', { running: true, completionUnread: false }],
+    ['unpinned1', { running: true, completionUnread: false }],
+    ['unpinned2', { running: true, completionUnread: false }],
+  ])
+  const before = buildNotificationSessions(items, sessions, initialStatuses, [], ['pinned1'])
+  const seed = notificationEvents(new Map(), before)
+  assert.equal(seed.events.length, 0)
+
+  const nextStatuses = new Map([
+    ['pinned1', { running: false, completionUnread: true, completionFailed: false }],
+    ['unpinned1', { running: true, pendingInteraction: { kind: 'approval' } }],
+    ['unpinned2', { running: false, completionUnread: true, completionFailed: true }],
+  ])
+  const after = buildNotificationSessions(items, sessions, nextStatuses, [], ['pinned1'])
+  const diff = notificationEvents(seed.next, after)
+  assert.equal(diff.events.length, 3)
+
+  // Scope = all: all 3 fire.
+  assert.equal(filterNotificationEvents(diff.events, { notifyScope: 'all' }).length, 3)
+  // Scope = pinned: only pinned1 fires.
+  const pinnedOnly = filterNotificationEvents(diff.events, { notifyScope: 'pinned' })
+  assert.deepEqual([...pinnedOnly.map((e) => e.session.id)], ['pinned1'])
+  // Scope = off: none fire.
+  assert.equal(filterNotificationEvents(diff.events, { notifyScope: 'off' }).length, 0)
+  // Granular trigger filters: disable finished & failed, keep waiting.
+  const waitingOnly = filterNotificationEvents(diff.events, {
+    notifyScope: 'all',
+    notifyWaiting: true,
+    notifyFailed: false,
+    notifyFinished: false,
+  })
+  assert.deepEqual([...waitingOnly.map((e) => e.session.id)], ['unpinned1'])
+})
+
+test('StatusBar renders All clear when idle, live count pills when busy, and scope/bell/sound controls', () => {
+  const { module } = loadClient()
+  const { StatusBar, DEFAULT_PREFS } = module.__test
+
+  const idleTree = StatusBar({
+    totals: { waiting: 0, running: 0, error: 0, done: 0 },
+    prefs: { ...DEFAULT_PREFS, notifyScope: 'all', notifySound: false },
+    permission: 'granted',
+    onToggleNotifications() {},
+    onCycleScope() {},
+    onToggleSound() {},
+  })
+  assert.ok(nodes(idleTree).some((n) => n.props?.className === 'dsws-topbar-idle'))
+  const scopeBtn = nodes(idleTree).find((n) => n.props?.className === 'dsws-topbar-scope')
+  assert.equal(scopeBtn.children.join(''), 'All')
+
+  let cycled = 0
+  const busyTree = StatusBar({
+    totals: { waiting: 1, running: 2, error: 1, done: 3 },
+    prefs: { ...DEFAULT_PREFS, notifyScope: 'pinned', notifySound: true },
+    permission: 'granted',
+    onToggleNotifications() {},
+    onCycleScope() { cycled += 1 },
+    onToggleSound() {},
+  })
+  const pills = nodes(busyTree).filter((n) => n.props?.className === 'dsws-topbar-pill')
+  assert.equal(pills.length, 4)
+  const pinnedScopeBtn = nodes(busyTree).find((n) => n.props?.className === 'dsws-topbar-scope')
+  assert.equal(pinnedScopeBtn.children.join(''), 'Pinned')
+  pinnedScopeBtn.props.onClick()
+  assert.equal(cycled, 1)
+})
+
+test('RailSection exposes pin/unpin and mark-read quick actions on rows', async () => {
+  const { module } = loadClient()
+  const { buildRecentView, RailSection } = module.__test
+  const model = buildRecentView(
+    [workspace('w1', 'API', ['s1'])],
+    { s1: { id: 's1', displayTitle: 'Done task', updatedAt: NOW - 60_000, running: false } },
+    new Map([['s1', { running: false, completionUnread: true }]]),
+    [], [],
+    { running: new Set(), stoppedAt: new Map() },
+    NOW,
+  )
+  const pinnedCalls = []
+  const readCalls = []
+  const tree = RailSection({
+    kind: 'recent',
+    model,
+    openSession() {},
+    pinSession: (id) => pinnedCalls.push(id),
+    unpinSession() {},
+    markRead: (id) => readCalls.push(id),
+    pinnedIds: [],
+  })
+  const actions = nodes(tree).filter((n) => n.props?.className === 'dsws-rail-action')
+  assert.equal(actions.length, 2, 'Recently done row has both mark-read and pin buttons')
+  actions[0].props.onClick({ stopPropagation() {} })
+  actions[1].props.onClick({ stopPropagation() {} })
+  await Promise.resolve()
+  assert.deepEqual(readCalls, ['s1'])
+  assert.deepEqual(pinnedCalls, ['s1'])
+
+  // Dismissed id is excluded from buildRecentView immediately.
+  const afterDismiss = buildRecentView(
+    [workspace('w1', 'API', ['s1'])],
+    { s1: { id: 's1', displayTitle: 'Done task', updatedAt: NOW - 60_000, running: false } },
+    new Map([['s1', { running: false, completionUnread: true }]]),
+    [], [],
+    { running: new Set(), stoppedAt: new Map() },
+    NOW,
+    undefined,
+    undefined,
+    60 * 60 * 1000,
+    new Set(['s1']),
+  )
+  assert.equal(afterDismiss.total, 0)
+})
+
+test('configurable recentWindowMs extends or shortens the finished notice window', () => {
+  const { module } = loadClient()
+  const { deriveActivity, buildRecentView } = module.__test
+  const items = [workspace('w1', 'API', ['s1'])]
+  const twoHoursAgo = NOW - 2 * 60 * 60 * 1000
+  const sessions = { s1: { id: 's1', displayTitle: 'Older finish', updatedAt: twoHoursAgo, running: false } }
+  const statuses = new Map([['s1', { running: false, completionUnread: true }]])
+
+  // Under default 1h window -> expired.
+  assert.equal(deriveActivity(items, sessions, statuses, [], NOW, { running: new Set(), stoppedAt: new Map() }, undefined, 60 * 60 * 1000).marked, 0)
+  // Under 4h window -> included!
+  const act4h = deriveActivity(items, sessions, statuses, [], NOW, { running: new Set(), stoppedAt: new Map() }, undefined, 4 * 60 * 60 * 1000)
+  assert.deepEqual([...act4h.done], ['w1'])
+  const recent4h = buildRecentView(items, sessions, statuses, [], [], { running: new Set(), stoppedAt: new Map() }, NOW, undefined, undefined, 4 * 60 * 60 * 1000)
+  assert.equal(recent4h.total, 1)
+})
+
+test('multi-session workspace folder badges and breakdown tooltips sync and clean up', () => {
+  const { module } = loadClient()
+  const { deriveActivity, rowCss, syncWorkspaceBadges } = module.__test
+  const items = [
+    workspace('w1', 'API', ['s1', 's2']),
+    workspace('w2', 'Web', ['s3']),
+  ]
+  const sessions = {
+    s1: { id: 's1', displayTitle: 'Wait', updatedAt: NOW, running: true },
+    s2: { id: 's2', displayTitle: 'Run', updatedAt: NOW, running: true },
+    s3: { id: 's3', displayTitle: 'Single', updatedAt: NOW, running: true },
+  }
+  const statuses = new Map([
+    ['s1', { running: true, pendingInteraction: { kind: 'approval' } }],
+    ['s2', { running: true }],
+    ['s3', { running: true }],
+  ])
+  const act = deriveActivity(items, sessions, statuses, [], NOW, { running: new Set(), stoppedAt: new Map() })
+  assert.equal(act.groupSummaries.get('w1').badge, '2')
+  assert.match(act.groupSummaries.get('w1').tip, /1 waiting for you/)
+  assert.match(act.groupSummaries.get('w1').tip, /1 running/)
+  assert.equal(act.groupSummaries.get('w2').badge, '', 'single-session workspace keeps minimal dot/ring')
+  assert.ok(rowCss(act, true).includes('[data-row-key="workspace:w1"][data-dsws-badge]::after'))
+  assert.ok(!rowCss(act, false).includes('[data-dsws-badge]'))
+
+  const row1 = fakeRow('workspace:w1')
+  const row2 = fakeRow('workspace:w2')
+  const doc = { querySelectorAll: () => [row1, row2] }
+  syncWorkspaceBadges(doc, act.groupSummaries, true)
+  assert.equal(row1.getAttribute('data-dsws-badge'), '2')
+  assert.match(row1.getAttribute('title'), /1 waiting for you/)
+  assert.equal(row2.getAttribute('data-dsws-badge'), null)
+  assert.match(row2.getAttribute('title'), /1 running/)
+
+  // Disabling cleans up all attributes.
+  syncWorkspaceBadges(doc, act.groupSummaries, false)
+  assert.equal(row1.getAttribute('data-dsws-badge'), null)
+  assert.equal(row1.getAttribute('title'), null)
+  assert.equal(row2.getAttribute('title'), null)
+})
+
+test('WorkspaceStatusSettings renders all preference controls and updates the shared store', () => {
+  const { module, store } = loadClient()
+  const { WorkspaceStatusSettings, readPrefs } = module.__test
+  const tree = WorkspaceStatusSettings()
+  const segBtns = nodes(tree).filter((n) => n.props?.className === 'dsws-settings-segbtn')
+  const chips = nodes(tree).filter((n) => n.props?.className === 'dsws-settings-chip')
+  const switches = nodes(tree)
+    .filter((n) => typeof n.type === 'function')
+    .map((n) => n.type(n.props))
+    .filter((el) => el?.props?.className === 'dsws-settings-switch')
+  // 3 notifyScope buttons + 4 recentWindow buttons = 7 segmented buttons.
+  assert.equal(segBtns.length, 7)
+  // 3 notify event chips + 4 rail chips = 7 chips.
+  assert.equal(chips.length, 7)
+  // sound + statusBar + folderBadges = 3 switches.
+  assert.equal(switches.length, 3)
+
+  // Click 'Pinned' scope button -> updates persisted prefs.
+  const pinnedScopeBtn = segBtns.find((b) => b.children.join('') === 'Pinned')
+  pinnedScopeBtn.props.onClick()
+  assert.equal(readPrefs().notifyScope, 'pinned')
+  assert.equal(JSON.parse(store.get('dsh-workspace-status/prefs/v1')).notifyScope, 'pinned')
+
+  // Click '4h' recent window button -> updates persisted prefs.
+  const fourHourBtn = segBtns.find((b) => b.children.join('') === '4h')
+  fourHourBtn.props.onClick()
+  assert.equal(readPrefs().recentWindowMs, 4 * 60 * 60 * 1000)
+
+  // Toggle sidebar status bar switch OFF.
+  switches[1].props.onClick()
+  assert.equal(readPrefs().showStatusBar, false)
 })

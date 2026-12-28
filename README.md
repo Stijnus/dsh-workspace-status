@@ -8,24 +8,36 @@
 [![license](https://img.shields.io/npm/l/dsh-workspace-status)](LICENSE)
 [![topic](https://img.shields.io/badge/topic-dsh--plugin-blue)](https://github.com/topics/dsh-plugin)
 
-Sidebar upgrades for **DeepSeek Harness**: a status mark on every workspace row,
-rails for what is waiting, running or newly finished, and a pinned section that
-can notify you. It decorates the shipped sidebar rather than replacing it;
-search, menus, drag order and directory picking stay native. Its one hard
-dependency is two internal DOM details, so a future rename degrades to "no mark
-/ no section", not a broken sidebar.
+Sidebar upgrades for **DeepSeek Harness**: status marks and multi-session
+badges on every workspace row, a compact always-available status bar, rails for
+what is waiting, running or newly finished (with quick actions), a pinned
+section, configurable notifications across **all** conversations (or pinned
+only), and a native **Settings → General** card. It decorates the shipped
+sidebar rather than replacing it; search, menus, drag order and directory
+picking stay native. Its one hard dependency is two internal DOM details, so a
+future rename degrades to "no mark / no section", not a broken sidebar.
 
 **Current release: [latest on npm](https://www.npmjs.com/package/dsh-workspace-status)** · [Install or update](#install) · [中文说明](#中文说明)
 
-- **Status marks** — amber dot for waiting, spinning blue ring for a running turn
-  or subagent, green dot for an unopened finish; one per folder row.
-- **Three rails** — **Waiting for you** (oldest wait first), **Active now**
-  (newest activity first), and **Recently done** (unread finishes in the last
-  hour), flattened above the tree so a collapsed group hides nothing.
+- **Status marks & folder badges** — amber dot for waiting, spinning blue ring
+  for a running turn or subagent, red dot for an unread failure, green dot for
+  an unopened finish; workspaces with 2+ active sessions show a tinted count
+  pill and hover breakdown tooltip.
+- **Compact sidebar status bar** — always-available summary (`All clear` or
+  live per-state counts) with one-click **All / Pinned** notification scope,
+  bell and sound controls above **Workspaces**.
+- **Three rails with quick actions** — **Waiting for you** (oldest wait first),
+  **Active now** (newest activity first), and **Recently done** (unread
+  finishes/failures within a configurable `15m` / `1h` / `4h` / `24h` window),
+  with hover **Pin / Unpin** and **Dismiss / Mark as read** buttons.
 - **Pinned conversations** — pins lifted into a per-workspace section with live
-  dots, relative times and one-click unpin.
-- **Pinned-only notifications** — a background desktop notification, an in-app
-  notice whenever notifications are on, and a bell plus optional chime.
+  dots, status words, live relative times and one-click unpin.
+- **All-conversation notifications** — desktop banners in the background,
+  in-app notices at the top of the sidebar, optional chime, configurable scope
+  (**All** / **Pinned** / **Off**) and per-event triggers (**Needs attention**,
+  **Fails**, **Finishes**).
+- **Settings → General card** — native **Workspace Status** card to configure
+  every surface and notification preference live without reloading.
 - **Fork markers** — branch glyph, indent and parent-name tooltip.
 
 ## Demo
@@ -60,7 +72,9 @@ inside is stuck on an approval or still running.
 |---|---|---|
 | solid dot | a session is waiting for you — approval, plan review, or an answer | amber (`--dsw-alias-state-warn-primary`) |
 | stroked ring, spinning | a session is running, including a running subagent | blue (`--dsw-static-deepseek-450`) |
+| solid dot | a session finished with an error and was not opened since | red (`--dsw-alias-state-error-primary`) |
 | solid dot | a session finished recently and was not opened since | green (`--dsw-alias-state-success-primary`) |
+| tinted count pill (`2`, `3`, …) | 2+ active sessions inside the workspace (hover shows full breakdown) | highest-precedence state color |
 
 The mark is the folder row's trailing pseudo-element, beside the row actions; it
 never displaces the title and shows for expanded and collapsed groups alike. A
@@ -141,34 +155,45 @@ tree hides the lifted rows with generated `display:none` rules. The workspace
 header stays (so *New session* remains reachable), so an all-pinned workspace may
 read as an empty group under **Workspaces**.
 
-## Pinned notifications
+## Notifications
 
-The bell in the Pinned header controls notifications; the speaker adds an optional
-chime. Both persist in browser storage, defaulting to **on, sound off**. Only
-transitions fire, only for pinned conversations: a pin **starts waiting for you**
-(approval, plan review or question — the notice names the reason and workspace),
-or a pin **finishes unread** (a running session stops and its completion mark is
-still unread).
+The compact **status bar** above **Workspaces** (and **Settings → General →
+Workspace Status**) gives you always-available notification controls — even when
+nothing is pinned. Both preferences persist in browser storage, defaulting to
+**All conversations on, sound off**. Only transitions fire: a conversation
+**starts waiting for you** (approval, plan review or question — naming the
+reason and workspace), **fails unread**, or **finishes unread**.
 
-The first observation after mount is silent, so reloading replays nothing;
-repeated renders of the same wait are quiet, a change of reason (approval →
-question) is new, and a finish fires once per run. Turning notifications on does
-not replay missed events.
+- **Scope**: switch between **All** (every conversation), **Pinned** (pinned
+  conversations only), or **Off** with one click on the status bar or in
+  Settings.
+- **Event triggers**: toggle **Needs attention**, **Fails**, and **Finishes**
+  independently in Settings.
+- **No replay**: the first observation after mount is silent, and the diff
+  advances across every conversation even while narrowed or off, so enabling or
+  widening scope never replays old events.
+- **Delivery**: a **desktop/OS notification** when the window is in the
+  background and permission is granted (clicking focuses the app and opens the
+  conversation), plus an **in-app notice** at the top of the sidebar portal
+  (latest three kept, auto-dismissing after 8 seconds or via **×**). The
+  conversation you are already viewing is skipped while focused.
 
-While notifications are on:
+Notifications are client-side: no email, IM or web push.
 
-- a **desktop/OS notification** when the window is in the background and
-  permission is granted; clicking it focuses the app and opens the conversation;
-- an **in-app notice** is always added inside the pinned section, also when
-  focused or blocked by the OS, with icon, title and reason; click to open or
-  dismiss with **×**. The latest three stay, auto-dismissing after eight seconds;
-- the conversation you are already viewing is skipped while focused.
+## Settings
 
-If permission has not been asked yet, clicking the bell requests it and shows a
-test notice; otherwise each click toggles notifications, and turning them on
-shows one test notice. In-app notices need no permission; a refusal leaves them
-working with a tooltip saying so. Notifications are client-side: no email, IM or
-web push, and none for unpinned sessions.
+Open **Settings → General** and scroll to the **Workspace Status** card to
+configure everything live without reloading:
+
+- **Notifications**: `All` / `Pinned` / `Off`
+- **Notify when a conversation**: `Needs attention` / `Fails` / `Finishes`
+- **Notification sound**: optional two-note chime
+- **Sidebar status bar**: show or hide the compact top bar above **Workspaces**
+- **Sidebar rails**: independently show or hide **Waiting for you**, **Active
+  now**, **Recently done**, and **Pinned**
+- **Recently done window**: `15m` / `1h` / `4h` / `24h`
+- **Workspace folder badges**: toggle multi-session count pills and breakdown
+  tooltips on workspace rows
 
 ## Install
 
@@ -298,7 +323,8 @@ Preferences live in the UI and in browser storage:
 
 | Preference | Stored under | Default |
 |---|---|---|
-| Pinned notifications, chime | `dsh-workspace-status/notifications/v1` | on, chime off |
+| Notifications, rails, status bar, recent window, folder badges | `dsh-workspace-status/prefs/v1` | All conversations, chime off, all surfaces on, `1h` window |
+| Legacy notification mirror | `dsh-workspace-status/notifications/v1` | mirrored automatically |
 | Pinned section and groups | `dsh-workspace-status/pinned-view/v1` | expanded |
 | Waiting for you / Active now / Recently done | `dsh-workspace-status/{pending,active,recent}-view/v1` | expanded |
 

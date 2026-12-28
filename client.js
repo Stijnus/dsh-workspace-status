@@ -102,8 +102,149 @@ window.__ModuleLoader__.load({
       recent: 'dsh-workspace-status/recent-view/v1',
     }
 
-    /** Browser-local preference store for pinned-conversation notifications. */
+    /** Browser-local preference store for pinned-conversation notifications (legacy key, kept in sync). */
     const NOTIFY_STORE_KEY = 'dsh-workspace-status/notifications/v1'
+
+    /** Browser-local unified preference store (notifications, rails, status bar, recent window). */
+    const PREFS_STORE_KEY = 'dsh-workspace-status/prefs/v1'
+
+    /** Selectable Recently-done notice windows (milliseconds). */
+    const RECENT_WINDOW_OPTIONS = [
+      { ms: 15 * 60 * 1000, key: 'settings.window.15m' },
+      { ms: 60 * 60 * 1000, key: 'settings.window.1h' },
+      { ms: 4 * 60 * 60 * 1000, key: 'settings.window.4h' },
+      { ms: 24 * 60 * 60 * 1000, key: 'settings.window.24h' },
+    ]
+
+    /** Default user preferences. */
+    const DEFAULT_PREFS = Object.freeze({
+      notifyScope: 'all',
+      notifyWaiting: true,
+      notifyFailed: true,
+      notifyFinished: true,
+      notifySound: false,
+      showStatusBar: true,
+      showPendingRail: true,
+      showActiveRail: true,
+      showRecentRail: true,
+      showPinnedSection: true,
+      showFolderBadges: true,
+      recentWindowMs: FINISHED_WINDOW_MS,
+    })
+
+    /** Allowed notification scopes. */
+    const VALID_NOTIFY_SCOPES = new Set(['all', 'pinned', 'off'])
+
+    /** Allowed recent-window durations (ms). */
+    const VALID_RECENT_WINDOWS = new Set(RECENT_WINDOW_OPTIONS.map((option) => option.ms))
+
+    /** Normalize an untrusted preferences object against DEFAULT_PREFS. */
+    function normalizePrefs(raw) {
+      if (raw === null || typeof raw !== 'object') return { ...DEFAULT_PREFS }
+      const notifyScope = VALID_NOTIFY_SCOPES.has(raw.notifyScope) ? raw.notifyScope : DEFAULT_PREFS.notifyScope
+      const recentWindowMs = VALID_RECENT_WINDOWS.has(raw.recentWindowMs)
+        ? raw.recentWindowMs
+        : DEFAULT_PREFS.recentWindowMs
+      return {
+        notifyScope,
+        notifyWaiting: raw.notifyWaiting !== false,
+        notifyFailed: raw.notifyFailed !== false,
+        notifyFinished: raw.notifyFinished !== false,
+        notifySound: raw.notifySound === true,
+        showStatusBar: raw.showStatusBar !== false,
+        showPendingRail: raw.showPendingRail !== false,
+        showActiveRail: raw.showActiveRail !== false,
+        showRecentRail: raw.showRecentRail !== false,
+        showPinnedSection: raw.showPinnedSection !== false,
+        showFolderBadges: raw.showFolderBadges !== false,
+        recentWindowMs,
+      }
+    }
+
+    /** Read unified preferences, migrating the legacy notification store on first run. */
+    function readPrefs() {
+      if (typeof localStorage === 'undefined') return { ...DEFAULT_PREFS }
+      try {
+        const raw = localStorage.getItem(PREFS_STORE_KEY)
+        if (typeof raw === 'string' && raw !== '') {
+          return normalizePrefs(JSON.parse(raw))
+        }
+      } catch {
+        // Fall through to legacy migration / defaults.
+      }
+      try {
+        const legacyRaw = localStorage.getItem(NOTIFY_STORE_KEY)
+        if (typeof legacyRaw === 'string' && legacyRaw !== '') {
+          const legacy = JSON.parse(legacyRaw)
+          if (legacy !== null && typeof legacy === 'object') {
+            return normalizePrefs({
+              notifyScope: legacy.enabled === false ? 'off' : 'all',
+              notifySound: legacy.sound === true,
+            })
+          }
+        }
+      } catch {
+        // Ignore malformed legacy storage.
+      }
+      return { ...DEFAULT_PREFS }
+    }
+
+    /** In-memory subscribers so sidebar and Settings stay live-synced. */
+    const prefListeners = new Set()
+    let cachedPrefs
+
+    function getPrefs() {
+      if (cachedPrefs === undefined) cachedPrefs = readPrefs()
+      return cachedPrefs
+    }
+
+    /** Persist preferences, mirror legacy notification keys, and notify listeners. */
+    function writePrefs(nextOrUpdater) {
+      const current = getPrefs()
+      const next = normalizePrefs(
+        typeof nextOrUpdater === 'function' ? nextOrUpdater(current) : { ...current, ...nextOrUpdater },
+      )
+      cachedPrefs = next
+      if (typeof localStorage !== 'undefined') {
+        try {
+          localStorage.setItem(PREFS_STORE_KEY, JSON.stringify(next))
+          localStorage.setItem(NOTIFY_STORE_KEY, JSON.stringify({
+            enabled: next.notifyScope !== 'off',
+            sound: next.notifySound,
+          }))
+        } catch {
+          // Storage may be unavailable; in-memory preferences still apply.
+        }
+      }
+      for (const listener of prefListeners) {
+        try { listener(next) } catch {}
+      }
+      return next
+    }
+
+    /** Subscribe to live preference updates from any component (sidebar or Settings). */
+    function usePrefs() {
+      const [prefs, setPrefs] = React.useState(getPrefs)
+      React.useEffect(() => {
+        const onUpdate = (next) => setPrefs(next)
+        prefListeners.add(onUpdate)
+        const onStorage = (event) => {
+          if (event?.key !== PREFS_STORE_KEY && event?.key !== NOTIFY_STORE_KEY) return
+          cachedPrefs = readPrefs()
+          setPrefs(cachedPrefs)
+        }
+        if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+          window.addEventListener('storage', onStorage)
+        }
+        return () => {
+          prefListeners.delete(onUpdate)
+          if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+            window.removeEventListener('storage', onStorage)
+          }
+        }
+      }, [])
+      return [prefs, writePrefs]
+    }
 
     /** The renderer's Notification constructor, when the platform has one. */
     const NOTIFICATION_API = typeof Notification === 'undefined' ? undefined : Notification
@@ -137,6 +278,7 @@ window.__ModuleLoader__.load({
         'activity.summary': 'Workspace activity: {clauses} — {names}',
         'activity.waiting': '{n} waiting for you',
         'activity.running': '{n} running',
+        'activity.failed': '{n} failed',
         'activity.done': '{n} recently finished',
         'activity.unnamed': 'Ungrouped',
         'activity.more': 'and {n} more',
@@ -153,6 +295,7 @@ window.__ModuleLoader__.load({
         'recent.title': 'Recently done',
         'recent.sectionAria': 'Recently finished conversations',
         'recent.finished': 'Finished',
+        'recent.failed': 'Failed',
         'branch.from': 'Branched from {title}',
         'branch.fromUnknown': 'Branched from an earlier conversation',
         'pinned.title': 'Pinned',
@@ -187,13 +330,52 @@ window.__ModuleLoader__.load({
         'notify.waiting.body': '{reason} · {workspace}',
         'notify.finished.title': '{title} finished',
         'notify.finished.body': 'Finished and not opened yet · {workspace}',
+        'notify.failed.title': '{title} failed',
+        'notify.failed.body': 'Ended with an error · {workspace}',
         'notify.dismiss': 'Dismiss',
+        'notify.scope.all': 'All',
+        'notify.scope.pinned': 'Pinned',
+        'notify.scope.off': 'Off',
+        'notify.scopeTooltip.all': 'Notifications: all conversations (click to switch to pinned only)',
+        'notify.scopeTooltip.pinned': 'Notifications: pinned conversations only (click to switch to all)',
+        'notify.enableAll': 'Enable notifications for all conversations',
+        'notify.enabled.allTitle': 'Notifications on',
+        'notify.enabled.allBody': 'Conversations will notify you when they need you, fail or finish.',
+        'statusbar.allClear': 'All clear',
+        'statusbar.aria': 'Workspace status overview',
+        'rail.pin': 'Pin conversation',
+        'rail.pinAria': 'Pin {title}',
+        'rail.markRead': 'Dismiss',
+        'rail.markReadAria': 'Mark {title} as read',
+        'settings.groupTitle': 'Workspace Status',
+        'settings.notifyScope.title': 'Notifications',
+        'settings.notifyScope.desc': 'Choose which conversations can raise in-app notices and desktop banners.',
+        'settings.notifyEvents.title': 'Notify when a conversation',
+        'settings.notifyEvents.desc': 'Pick which status transitions trigger alerts.',
+        'settings.notifyEvents.waiting': 'Needs attention',
+        'settings.notifyEvents.failed': 'Fails',
+        'settings.notifyEvents.finished': 'Finishes',
+        'settings.notifySound.title': 'Notification sound',
+        'settings.notifySound.desc': 'Play a short two-note chime when a notification fires.',
+        'settings.statusBar.title': 'Sidebar status bar',
+        'settings.statusBar.desc': 'Keep a compact status summary and notification controls above Workspaces.',
+        'settings.rails.title': 'Sidebar rails',
+        'settings.rails.desc': 'Choose which quick-access sections appear above the workspace tree.',
+        'settings.recentWindow.title': 'Recently done window',
+        'settings.recentWindow.desc': 'How long unread finished or failed conversations stay highlighted.',
+        'settings.window.15m': '15m',
+        'settings.window.1h': '1h',
+        'settings.window.4h': '4h',
+        'settings.window.24h': '24h',
+        'settings.folderBadges.title': 'Workspace folder badges',
+        'settings.folderBadges.desc': 'Show multi-session counts and status tooltips on workspace folder rows.',
         'star.suite': 'Star the suite',
       },
       zh: {
         'activity.summary': '工作区状态：{clauses} — {names}',
         'activity.waiting': '{n} 个等待你处理',
         'activity.running': '{n} 个运行中',
+        'activity.failed': '{n} 个失败',
         'activity.done': '{n} 个刚刚完成',
         'activity.unnamed': '未分组',
         'activity.more': '等 {n} 个',
@@ -210,6 +392,7 @@ window.__ModuleLoader__.load({
         'recent.title': '最近完成',
         'recent.sectionAria': '最近完成的会话',
         'recent.finished': '已完成',
+        'recent.failed': '已失败',
         'branch.from': '分支自 {title}',
         'branch.fromUnknown': '分支自更早的会话',
         'pinned.title': '已置顶',
@@ -244,7 +427,45 @@ window.__ModuleLoader__.load({
         'notify.waiting.body': '{reason} · {workspace}',
         'notify.finished.title': '{title} 已完成',
         'notify.finished.body': '已完成且尚未打开 · {workspace}',
+        'notify.failed.title': '{title} 失败',
+        'notify.failed.body': '执行出错且尚未打开 · {workspace}',
         'notify.dismiss': '关闭',
+        'notify.scope.all': '全部',
+        'notify.scope.pinned': '已置顶',
+        'notify.scope.off': '关闭',
+        'notify.scopeTooltip.all': '通知范围：全部会话（点击切换为仅已置顶）',
+        'notify.scopeTooltip.pinned': '通知范围：仅已置顶会话（点击切换为全部）',
+        'notify.enableAll': '开启全部会话通知',
+        'notify.enabled.allTitle': '已开启通知',
+        'notify.enabled.allBody': '会话在需要你处理、失败或完成时会通知你。',
+        'statusbar.allClear': '暂无活动',
+        'statusbar.aria': '工作区状态概览',
+        'rail.pin': '置顶会话',
+        'rail.pinAria': '置顶 {title}',
+        'rail.markRead': '标为已读',
+        'rail.markReadAria': '将 {title} 标为已读',
+        'settings.groupTitle': '工作区状态',
+        'settings.notifyScope.title': '通知范围',
+        'settings.notifyScope.desc': '选择哪些会话可以触发应用内提示和系统通知。',
+        'settings.notifyEvents.title': '通知触发条件',
+        'settings.notifyEvents.desc': '选择哪些状态变化会发送提醒。',
+        'settings.notifyEvents.waiting': '等待处理',
+        'settings.notifyEvents.failed': '执行失败',
+        'settings.notifyEvents.finished': '完成回复',
+        'settings.notifySound.title': '通知提示音',
+        'settings.notifySound.desc': '触发通知时播放简短的双音提示。',
+        'settings.statusBar.title': '侧边栏状态栏',
+        'settings.statusBar.desc': '在工作区上方始终显示紧凑的状态概览和通知开关。',
+        'settings.rails.title': '侧边栏快捷区',
+        'settings.rails.desc': '选择在工作区树上方显示哪些快捷分区。',
+        'settings.recentWindow.title': '「最近完成」时长',
+        'settings.recentWindow.desc': '未读的已完成或失败会话保持高亮的时间窗口。',
+        'settings.window.15m': '15 分钟',
+        'settings.window.1h': '1 小时',
+        'settings.window.4h': '4 小时',
+        'settings.window.24h': '24 小时',
+        'settings.folderBadges.title': '工作区文件夹计数徽标',
+        'settings.folderBadges.desc': '当工作区有多个活跃会话时，在文件夹行显示计数与悬停摘要。',
         'star.suite': '为插件套件点星',
       },
     }
@@ -266,6 +487,29 @@ window.__ModuleLoader__.load({
         if (/^zh/i.test(value)) return 'zh'
       }
       return 'en'
+    }
+
+    /**
+     * Re-render when the host toggles `document.documentElement.lang` in Settings.
+     * @returns the resolved language token (`'en'` or `'zh'`).
+     */
+    function useDocumentLanguage() {
+      const [language, setLanguage] = React.useState(currentLanguage)
+      React.useEffect(() => {
+        if (typeof document === 'undefined' || document.documentElement === null) return undefined
+        const sync = () => {
+          const next = currentLanguage()
+          setLanguage((previous) => (previous === next ? previous : next))
+        }
+        sync()
+        if (typeof MutationObserver !== 'function') return undefined
+        const observer = new MutationObserver(sync)
+        observer.observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] })
+        return () => {
+          observer.disconnect()
+        }
+      }, [])
+      return language
     }
 
     /** Interpolate `{name}` placeholders in one template. */
@@ -367,9 +611,19 @@ window.__ModuleLoader__.load({
       }, h('path', { d: VOLUME_PATH, fill: 'currentColor' }))
     }
 
+    /** Checkmark glyph for marking a Recently-done row read / dismissing it. */
+    const CHECK_PATH = 'M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z'
+
+    /** Render the checkmark glyph. */
+    function checkIcon(size = 13) {
+      return h('svg', {
+        width: size, height: size, viewBox: '0 0 24 24', 'aria-hidden': 'true', focusable: 'false',
+      }, h('path', { d: CHECK_PATH, fill: 'currentColor' }))
+    }
+
     /**
      * One Workspace's tally before the states are split.
-     * @typedef {{ key: string, title: string, waiting: number, running: number, done: number }} GroupTally
+     * @typedef {{ key: string, title: string, waiting: number, running: number, error: number, done: number }} GroupTally
      */
 
     /**
@@ -378,11 +632,12 @@ window.__ModuleLoader__.load({
      * never earns one (subagent rows carry a zero timestamp).
      * @param updatedAt - the Session summary's epoch-millisecond timestamp.
      * @param now - render-time clock.
+     * @param windowMs - configurable notice window (defaults to FINISHED_WINDOW_MS).
      * @returns true while the timestamp reads within the notice window.
      */
-    function isFresh(updatedAt, now) {
+    function isFresh(updatedAt, now, windowMs = FINISHED_WINDOW_MS) {
       if (typeof updatedAt !== 'number' || !Number.isFinite(updatedAt) || updatedAt <= 0) return false
-      return now - updatedAt <= FINISHED_WINDOW_MS
+      return now - updatedAt <= windowMs
     }
 
     /**
@@ -403,6 +658,96 @@ window.__ModuleLoader__.load({
       watch.stoppedAt.delete(sessionId)
     }
 
+    /** Whether a Session origin is hidden from the sidebar tree (subagent or side conversation). */
+    function isHiddenOrigin(row) {
+      return row?.origin === 'subagent' || row?.origin === 'side'
+    }
+
+    /**
+     * Resolve the top-level sidebar conversation representing the main view's
+     * active Session, matching DSH's `currentRowSessionId`. When a subagent or
+     * side conversation is open in the main view, walk up `parentId` to its
+     * visible ancestor row.
+     * @param byId - Session summaries keyed by id.
+     * @param explicitCurrentId - explicit current Session id, when provided.
+     * @returns the visible conversation id, or undefined.
+     */
+    function currentRowSessionId(byId, explicitCurrentId) {
+      const sessions = byId !== null && typeof byId === 'object' ? byId : {}
+      let session = typeof explicitCurrentId === 'string' && explicitCurrentId !== ''
+        ? sessions[explicitCurrentId]
+        : undefined
+      if (session === undefined) {
+        for (const id of Object.keys(sessions)) {
+          const candidate = sessions[id]
+          if ((candidate?.retainedBy?.mainView ?? 0) > 0) {
+            session = candidate
+            break
+          }
+        }
+      }
+      if (session === undefined) {
+        return typeof explicitCurrentId === 'string' && explicitCurrentId !== '' ? explicitCurrentId : undefined
+      }
+      const seen = new Set()
+      let current = session
+      let currentKey = typeof current.id === 'string' && current.id !== '' ? current.id : explicitCurrentId
+      while (isHiddenOrigin(current) && typeof current.parentId === 'string' && current.parentId !== '' && !seen.has(currentKey)) {
+        seen.add(currentKey)
+        const parent = sessions[current.parentId]
+        if (parent === null || parent === undefined) break
+        current = parent
+        currentKey = typeof current.id === 'string' && current.id !== '' ? current.id : current.parentId
+      }
+      return currentKey
+    }
+
+    /** Direct subagent children per parent Session id, merging `byId` and DSH 0.3 `subagentCatalog` projections. */
+    function childMap(sessions, projectionsBySession) {
+      const children = new Map()
+      const seen = new Map()
+      const add = (parentId, childId) => {
+        let bucket = seen.get(parentId)
+        if (bucket === undefined) {
+          bucket = new Set()
+          seen.set(parentId, bucket)
+        }
+        if (bucket.has(childId)) return
+        bucket.add(childId)
+        const list = children.get(parentId)
+        if (list === undefined) children.set(parentId, [childId])
+        else list.push(childId)
+      }
+      for (const sessionId of Object.keys(sessions)) {
+        const row = sessions[sessionId]
+        if (row?.origin !== 'subagent' || typeof row.parentId !== 'string') continue
+        add(row.parentId, sessionId)
+      }
+      if (projectionsBySession !== null && typeof projectionsBySession === 'object') {
+        for (const [parentId, projection] of Object.entries(projectionsBySession)) {
+          const catalog = projection?.values?.subagentCatalog
+          if (!Array.isArray(catalog)) continue
+          for (const child of catalog) {
+            if (child === null || typeof child !== 'object' || typeof child.id !== 'string' || child.id === '') continue
+            add(parentId, child.id)
+          }
+        }
+      }
+      return children
+    }
+
+    /** Look up one subagent's catalog label/name when it is absent from `byId` (e.g. external subagents). */
+    function catalogTitle(parentId, childId, projectionsBySession) {
+      const catalog = projectionsBySession?.[parentId]?.values?.subagentCatalog
+      if (!Array.isArray(catalog)) return ''
+      for (const entry of catalog) {
+        if (entry?.id !== childId) continue
+        if (typeof entry.label === 'string' && entry.label !== '') return entry.label
+        if (typeof entry.name === 'string' && entry.name !== '') return entry.name
+      }
+      return ''
+    }
+
     /** Whether any direct subagent child of one Session is currently running. */
     function runsChild(sessionId, children, sessions, statuses) {
       const kids = children.get(sessionId)
@@ -420,42 +765,40 @@ window.__ModuleLoader__.load({
       return false
     }
 
-    /** Direct subagent children per parent Session id. */
-    function childMap(sessions) {
-      const children = new Map()
-      for (const sessionId of Object.keys(sessions)) {
-        const row = sessions[sessionId]
-        if (row?.origin !== 'subagent' || typeof row.parentId !== 'string') continue
-        const list = children.get(row.parentId)
-        if (list === undefined) children.set(row.parentId, [sessionId])
-        else list.push(sessionId)
-      }
-      return children
-    }
-
     /**
      * The subagents of one Session that are running right now.
      *
      * The shipped row treats a running child as the parent's live activity, so
      * every surface that shows the parent lists the children that keep it busy.
-     * A child the status feed does not know falls back to its own summary bit.
+     * A child the status feed does not know falls back to its own summary bit;
+     * external subagents absent from `byId` still resolve through `statuses`
+     * and the parent's `subagentCatalog` projection.
      *
      * @param sessionId - parent Session to inspect.
      * @param children - direct subagent children per parent id.
      * @param sessions - all Session summaries.
      * @param statuses - Session UI status map, when available.
+     * @param projectionsBySession - optional DSH 0.3 session projections map.
      * @returns the running children as `{id, title}` in feed order.
      */
-    function runningAgents(sessionId, children, sessions, statuses) {
+    function runningAgents(sessionId, children, sessions, statuses, projectionsBySession) {
       const agents = []
       for (const childId of children.get(sessionId) ?? []) {
         const child = sessions[childId]
-        if (child === null || child === undefined) continue
         const status = statuses?.get?.(childId)
+        if ((child === null || child === undefined) && status === undefined) continue
         const running = status?.running === undefined
-          ? child.running === true
+          ? child?.running === true
           : status.running === true
-        if (running) agents.push({ id: childId, title: sessionTitle(child, 'active.agent') })
+        if (!running) continue
+        let title
+        if (child !== null && child !== undefined) {
+          title = sessionTitle(child, 'active.agent')
+        } else {
+          const fromCatalog = catalogTitle(sessionId, childId, projectionsBySession)
+          title = fromCatalog !== '' ? fromCatalog : message('active.agent')
+        }
+        agents.push({ id: childId, title })
       }
       return agents
     }
@@ -506,8 +849,17 @@ window.__ModuleLoader__.load({
         || (status?.running === undefined && row?.running === true)
         || runsChild(sessionId, children, sessions, statuses)
       const completionUnread = status?.completionUnread === true
-      const mark = pendingKind !== null ? 'warning' : running ? 'ongoing' : completionUnread ? 'done' : undefined
-      return { pendingKind, running, completionUnread, mark }
+      const completionFailed = completionUnread && status?.completionFailed === true
+      const mark = pendingKind !== null
+        ? 'warning'
+        : running
+          ? 'ongoing'
+          : completionFailed
+            ? 'error'
+            : completionUnread
+              ? 'done'
+              : undefined
+      return { pendingKind, running, completionUnread, completionFailed, mark }
     }
 
     /**
@@ -551,6 +903,7 @@ window.__ModuleLoader__.load({
         const status = {
           running: row.running === true,
           completionUnread: row.completed === true,
+          completionFailed: row.completed === true && row.failed === true,
         }
         if (interaction !== null && interaction !== undefined) {
           status.pendingInteraction = {
@@ -584,10 +937,13 @@ window.__ModuleLoader__.load({
      * @param watch - this mount's running/stopped observations.
      * @returns marked group keys by state, counts, and display titles.
      */
-    function deriveActivity(items, byId, statuses, archivedSessionIds, now, watch) {
+    function deriveActivity(items, byId, statuses, archivedSessionIds, now, watch, projectionsBySession, windowMs = FINISHED_WINDOW_MS) {
       const sessions = byId !== null && typeof byId === 'object' ? byId : {}
       const archived = new Set(Array.isArray(archivedSessionIds) ? archivedSessionIds : [])
       const statusMap = statuses !== null && typeof statuses?.get === 'function' ? statuses : undefined
+      const recentWindow = typeof windowMs === 'number' && Number.isFinite(windowMs) && windowMs > 0
+        ? windowMs
+        : FINISHED_WINDOW_MS
 
       /** Session id → owning Workspace key (ungrouped bucket is `''`). */
       const workspaceOf = new Map()
@@ -602,23 +958,25 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const children = childMap(sessions)
+      const children = childMap(sessions, projectionsBySession)
 
       /** @type {Map<string, GroupTally>} */
       const groups = new Map()
       const tally = (key) => {
         let group = groups.get(key)
         if (group === undefined) {
-          group = { key, title: titles.get(key) ?? '', waiting: 0, running: 0, done: 0 }
+          group = { key, title: titles.get(key) ?? '', waiting: 0, running: 0, error: 0, done: 0 }
           groups.set(key, group)
         }
         return group
       }
 
+      let nextExpiryAt
+
       for (const sessionId of Object.keys(sessions).sort()) {
         const row = sessions[sessionId]
         if (row === null || row === undefined) continue
-        if (row.origin === 'subagent') continue
+        if (isHiddenOrigin(row)) continue
         if (archived.has(sessionId)) {
           forget(watch, sessionId)
           continue
@@ -633,13 +991,16 @@ window.__ModuleLoader__.load({
         if (running) {
           watch.running.add(sessionId)
           watch.stoppedAt.delete(sessionId)
-        } else if (watch.running.delete(sessionId) && status?.completionUnread === true) {
+        } else if (watch.running.delete(sessionId)) {
+          // Record the observed stop time on any running → idle transition, even
+          // when `completionUnread` arrives in a separate remote event a tick later.
           watch.stoppedAt.set(sessionId, now)
         }
 
-        const recent = isFresh(row.updatedAt, now)
-          || (watch.stoppedAt.get(sessionId) !== undefined
-            && now - watch.stoppedAt.get(sessionId) <= FINISHED_WINDOW_MS)
+        const observedStop = watch.stoppedAt.get(sessionId)
+        const stopFresh = observedStop !== undefined && now - observedStop <= recentWindow
+        const updateFresh = isFresh(row.updatedAt, now, recentWindow)
+        const recent = updateFresh || stopFresh
         const key = workspaceOf.has(sessionId) ? workspaceOf.get(sessionId) : ''
 
         if (waiting) {
@@ -647,7 +1008,16 @@ window.__ModuleLoader__.load({
         } else if (running) {
           tally(key).running += 1
         } else if (status?.completionUnread === true && recent) {
-          tally(key).done += 1
+          if (status?.completionFailed === true) tally(key).error += 1
+          else tally(key).done += 1
+          const latestStamp = Math.max(
+            updateFresh ? row.updatedAt : 0,
+            stopFresh ? observedStop : 0,
+          )
+          if (latestStamp > 0) {
+            const expiresAt = latestStamp + recentWindow
+            if (nextExpiryAt === undefined || expiresAt < nextExpiryAt) nextExpiryAt = expiresAt
+          }
         }
       }
 
@@ -656,34 +1026,119 @@ window.__ModuleLoader__.load({
         if (sessions[sessionId] === undefined) watch.running.delete(sessionId)
       }
       for (const [sessionId, stoppedAt] of watch.stoppedAt) {
-        if (sessions[sessionId] === undefined || now - stoppedAt > FINISHED_WINDOW_MS) {
+        if (sessions[sessionId] === undefined || now - stoppedAt > recentWindow) {
           watch.stoppedAt.delete(sessionId)
         }
       }
 
       const waitingKeys = []
       const runningKeys = []
+      const errorKeys = []
       const doneKeys = []
       const names = new Map()
-      const totals = { waiting: 0, running: 0, done: 0 }
+      const groupSummaries = new Map()
+      const totals = { waiting: 0, running: 0, error: 0, done: 0 }
       let marked = 0
       for (const group of groups.values()) {
-        const total = group.waiting + group.running + group.done
+        const total = group.waiting + group.running + group.error + group.done
         if (total === 0) continue
-        if (group.waiting > 0) waitingKeys.push(group.key)
-        else if (group.running > 0) runningKeys.push(group.key)
-        else doneKeys.push(group.key)
+        let tone
+        if (group.waiting > 0) {
+          waitingKeys.push(group.key)
+          tone = 'warning'
+        } else if (group.running > 0) {
+          runningKeys.push(group.key)
+          tone = 'ongoing'
+        } else if (group.error > 0) {
+          errorKeys.push(group.key)
+          tone = 'error'
+        } else {
+          doneKeys.push(group.key)
+          tone = 'done'
+        }
         totals.waiting += group.waiting
         totals.running += group.running
+        totals.error += group.error
         totals.done += group.done
         marked += total
         names.set(group.key, group.title)
+        groupSummaries.set(group.key, {
+          total,
+          tone,
+          waiting: group.waiting,
+          running: group.running,
+          error: group.error,
+          done: group.done,
+          badge: total > 1 ? String(total) : '',
+          tip: workspaceBreakdownTip(group),
+        })
       }
       waitingKeys.sort()
       runningKeys.sort()
+      errorKeys.sort()
       doneKeys.sort()
 
-      return { waiting: waitingKeys, running: runningKeys, done: doneKeys, totals, marked, names }
+      return {
+        waiting: waitingKeys,
+        running: runningKeys,
+        error: errorKeys,
+        done: doneKeys,
+        totals,
+        marked,
+        names,
+        groupSummaries,
+        nextExpiryAt,
+      }
+    }
+
+    /** Localized hover breakdown for one Workspace folder row (e.g. "1 waiting for you, 2 running"). */
+    function workspaceBreakdownTip(group) {
+      const separator = message('activity.listSeparator')
+      const clauses = []
+      if (group.waiting > 0) clauses.push(message('activity.waiting', { n: group.waiting }))
+      if (group.running > 0) clauses.push(message('activity.running', { n: group.running }))
+      if (group.error > 0) clauses.push(message('activity.failed', { n: group.error }))
+      if (group.done > 0) clauses.push(message('activity.done', { n: group.done }))
+      return clauses.join(separator)
+    }
+
+    /**
+     * Sync multi-session count badges and status breakdown tooltips onto
+     * shipped Workspace folder rows (`[data-row-key^="workspace:"]`).
+     * Passing `enabled === false` or an empty map cleans up our attributes.
+     */
+    function syncWorkspaceBadges(doc, groupSummaries, enabled) {
+      if (doc === null || doc === undefined || typeof doc.querySelectorAll !== 'function') return
+      let rows
+      try {
+        rows = doc.querySelectorAll('[data-row-key^="workspace:"]')
+      } catch {
+        return
+      }
+      const active = enabled !== false && groupSummaries !== null && typeof groupSummaries?.get === 'function'
+      for (const row of rows) {
+        const key = row.getAttribute('data-row-key') ?? ''
+        if (!key.startsWith('workspace:')) continue
+        const wsKey = key.slice('workspace:'.length)
+        const info = active ? groupSummaries.get(wsKey) : undefined
+        if (info === undefined) {
+          if (row.getAttribute('data-dsws-badge') !== null) row.removeAttribute('data-dsws-badge')
+          if (row.getAttribute('data-dsws-ws-tip') !== null) {
+            row.removeAttribute('data-dsws-ws-tip')
+            row.removeAttribute('title')
+          }
+          continue
+        }
+        if (info.badge !== '') {
+          if (row.getAttribute('data-dsws-badge') !== info.badge) row.setAttribute('data-dsws-badge', info.badge)
+        } else if (row.getAttribute('data-dsws-badge') !== null) {
+          row.removeAttribute('data-dsws-badge')
+        }
+        if (info.tip !== '' && row.getAttribute('data-dsws-ws-tip') !== info.tip) {
+          row.setAttribute('data-dsws-ws-tip', info.tip)
+          row.setAttribute('title', info.tip)
+        }
+      }
     }
 
     /**
@@ -710,7 +1165,7 @@ window.__ModuleLoader__.load({
      * @param activity - derived activity for the current render.
      * @returns CSS text (no base rules).
      */
-    function rowCss(activity) {
+    function rowCss(activity, showFolderBadges = true) {
       const parts = []
 
       if (activity.waiting.length > 0) {
@@ -721,6 +1176,16 @@ window.__ModuleLoader__.load({
           'background:var(--dsw-alias-state-warn-primary);',
           'box-shadow:0 0 0 2px color-mix(in srgb, var(--dsw-alias-state-warn-primary) 16%, transparent)}',
         )
+        if (showFolderBadges) {
+          const badged = selectors(activity.waiting, '[data-dsws-badge]::after')
+          parts.push(
+            `${badged}{content:attr(data-dsws-badge);width:auto;min-width:16px;height:16px;padding:0 5px;`,
+            'display:inline-flex;align-items:center;justify-content:center;border-radius:999px;',
+            'font-size:10px;line-height:16px;font-weight:600;font-variant-numeric:tabular-nums;',
+            'color:var(--dsw-alias-state-warn-primary);',
+            'background:color-mix(in srgb, var(--dsw-alias-state-warn-primary) 16%, transparent);box-shadow:none}',
+          )
+        }
       }
 
       if (activity.running.length > 0) {
@@ -734,6 +1199,37 @@ window.__ModuleLoader__.load({
           'animation:dsws-spin 1.5s linear infinite}',
           `@media (prefers-reduced-motion:reduce){${running}{animation:none;opacity:.7}}`,
         )
+        if (showFolderBadges) {
+          const badged = selectors(activity.running, '[data-dsws-badge]::after')
+          parts.push(
+            `${badged}{content:attr(data-dsws-badge);width:auto;min-width:16px;height:16px;padding:0 5px;`,
+            'display:inline-flex;align-items:center;justify-content:center;border-radius:999px;',
+            'font-size:10px;line-height:16px;font-weight:600;font-variant-numeric:tabular-nums;',
+            'color:var(--dsw-static-deepseek-450);',
+            'background:color-mix(in srgb, var(--dsw-static-deepseek-450) 16%, transparent);',
+            '-webkit-mask-image:none;mask-image:none;animation:none;opacity:1}',
+          )
+        }
+      }
+
+      if (Array.isArray(activity.error) && activity.error.length > 0) {
+        const failed = selectors(activity.error, '::after')
+        parts.push(
+          `${failed}{content:"";flex:none;box-sizing:border-box;width:6px;height:6px;`,
+          'margin-inline-start:2px;border-radius:50%;',
+          'background:var(--dsw-alias-state-error-primary);',
+          'box-shadow:0 0 0 2px color-mix(in srgb, var(--dsw-alias-state-error-primary) 16%, transparent)}',
+        )
+        if (showFolderBadges) {
+          const badged = selectors(activity.error, '[data-dsws-badge]::after')
+          parts.push(
+            `${badged}{content:attr(data-dsws-badge);width:auto;min-width:16px;height:16px;padding:0 5px;`,
+            'display:inline-flex;align-items:center;justify-content:center;border-radius:999px;',
+            'font-size:10px;line-height:16px;font-weight:600;font-variant-numeric:tabular-nums;',
+            'color:var(--dsw-alias-state-error-primary);',
+            'background:color-mix(in srgb, var(--dsw-alias-state-error-primary) 16%, transparent);box-shadow:none}',
+          )
+        }
       }
 
       if (activity.done.length > 0) {
@@ -744,6 +1240,16 @@ window.__ModuleLoader__.load({
           'background:var(--dsw-alias-state-success-primary);',
           'box-shadow:0 0 0 2px color-mix(in srgb, var(--dsw-alias-state-success-primary) 14%, transparent)}',
         )
+        if (showFolderBadges) {
+          const badged = selectors(activity.done, '[data-dsws-badge]::after')
+          parts.push(
+            `${badged}{content:attr(data-dsws-badge);width:auto;min-width:16px;height:16px;padding:0 5px;`,
+            'display:inline-flex;align-items:center;justify-content:center;border-radius:999px;',
+            'font-size:10px;line-height:16px;font-weight:600;font-variant-numeric:tabular-nums;',
+            'color:var(--dsw-alias-state-success-primary);',
+            'background:color-mix(in srgb, var(--dsw-alias-state-success-primary) 15%, transparent);box-shadow:none}',
+          )
+        }
       }
 
       return parts.join('')
@@ -767,10 +1273,18 @@ window.__ModuleLoader__.load({
       if (activity.totals.running > 0) {
         clauses.push(message('activity.running', { n: activity.totals.running }))
       }
+      if ((activity.totals.error ?? 0) > 0) {
+        clauses.push(message('activity.failed', { n: activity.totals.error }))
+      }
       if (activity.totals.done > 0) {
         clauses.push(message('activity.done', { n: activity.totals.done }))
       }
-      const orderedKeys = [...activity.waiting, ...activity.running, ...activity.done]
+      const orderedKeys = [
+        ...activity.waiting,
+        ...activity.running,
+        ...(Array.isArray(activity.error) ? activity.error : []),
+        ...activity.done,
+      ]
       const names = orderedKeys.map((key) => {
         const title = activity.names.get(key)
         return title !== undefined && title !== '' ? title : message('activity.unnamed')
@@ -817,6 +1331,7 @@ window.__ModuleLoader__.load({
         if (count > 0) return message(count === 1 ? 'active.agentsOne' : 'active.agents', { n: count })
         return message('pinned.state.running')
       }
+      if (entry.mark === 'error') return message('recent.failed')
       if (entry.mark === 'done') return message('recent.finished')
       return ''
     }
@@ -837,20 +1352,22 @@ window.__ModuleLoader__.load({
 
     /**
      * How many pinned conversations in one workspace group are waiting,
-     * running or finished, so a collapsed group can still report live work.
+     * running, failed or finished, so a collapsed group can still report live work.
      * @param group - one pinned workspace group.
-     * @returns the three counts.
+     * @returns the four counts.
      */
     function groupStateCounts(group) {
       let waiting = 0
       let running = 0
+      let error = 0
       let done = 0
       for (const session of Array.isArray(group?.sessions) ? group.sessions : []) {
         if (session.mark === 'warning') waiting += 1
         else if (session.mark === 'ongoing') running += 1
+        else if (session.mark === 'error') error += 1
         else if (session.mark === 'done') done += 1
       }
-      return { waiting, running, done }
+      return { waiting, running, error, done }
     }
 
     /**
@@ -870,11 +1387,12 @@ window.__ModuleLoader__.load({
      * @param currentId - the selected Session id, when the feed exposes it.
      * @returns groups, visible ids (for the hide rules), and the total.
      */
-    function buildPinnedView(pinnedSessionIds, items, byId, statuses, archivedSessionIds, now, currentId) {
+    function buildPinnedView(pinnedSessionIds, items, byId, statuses, archivedSessionIds, now, currentId, projectionsBySession) {
       const sessions = byId !== null && typeof byId === 'object' ? byId : {}
       const archived = new Set(Array.isArray(archivedSessionIds) ? archivedSessionIds : [])
       const statusMap = statuses !== null && typeof statuses?.get === 'function' ? statuses : undefined
-      const children = childMap(sessions)
+      const children = childMap(sessions, projectionsBySession)
+      const resolvedCurrent = currentRowSessionId(sessions, currentId)
 
       const ownerOf = new Map()
       const titles = new Map()
@@ -897,7 +1415,7 @@ window.__ModuleLoader__.load({
         seen.add(id)
         const row = sessions[id]
         if (row === null || row === undefined) continue
-        if (row.origin === 'subagent' || row.blank === true) continue
+        if (isHiddenOrigin(row) || row.blank === true) continue
         if (archived.has(id)) continue
         const key = ownerOf.has(id) ? ownerOf.get(id) : ''
         const title = typeof row.displayTitle === 'string' && row.displayTitle !== ''
@@ -906,17 +1424,20 @@ window.__ModuleLoader__.load({
             ? row.title
             : message('pinned.untitled')
         const facts = sessionFacts(id, row, statusMap, children, sessions)
+        const updatedAt = typeof row.updatedAt === 'number' && Number.isFinite(row.updatedAt) ? row.updatedAt : 0
         const entry = {
           id,
           title,
           workspace: titles.get(key) ?? '',
-          time: relativeTime(row.updatedAt, now),
+          updatedAt,
+          time: relativeTime(updatedAt, now),
           mark: facts.mark,
           pendingKind: facts.pendingKind,
           running: facts.running,
           completionUnread: facts.completionUnread,
-          agents: runningAgents(id, children, sessions, statusMap),
-          current: id === currentId || (row.retainedBy?.mainView ?? 0) > 0,
+          completionFailed: facts.completionFailed,
+          agents: runningAgents(id, children, sessions, statusMap, projectionsBySession),
+          current: id === resolvedCurrent || (row.retainedBy?.mainView ?? 0) > 0,
         }
         const list = byGroup.get(key)
         if (list === undefined) byGroup.set(key, [entry])
@@ -948,7 +1469,7 @@ window.__ModuleLoader__.load({
      * status map, subagent children, and the sessions already visible in the
      * pinned section.
      */
-    function railScope(items, byId, statuses, archivedSessionIds, pinnedSessionIds) {
+    function railScope(items, byId, statuses, archivedSessionIds, pinnedSessionIds, projectionsBySession) {
       const sessions = byId !== null && typeof byId === 'object' ? byId : {}
       const statusMap = statuses !== null && typeof statuses?.get === 'function' ? statuses : undefined
       const titles = new Map()
@@ -965,7 +1486,8 @@ window.__ModuleLoader__.load({
       return {
         sessions,
         statusMap,
-        children: childMap(sessions),
+        children: childMap(sessions, projectionsBySession),
+        projectionsBySession,
         titles,
         ownerOf,
         archived: new Set(Array.isArray(archivedSessionIds) ? archivedSessionIds : []),
@@ -980,7 +1502,7 @@ window.__ModuleLoader__.load({
     function railEligible(scope, sessionId) {
       const row = scope.sessions[sessionId]
       if (row === null || row === undefined) return false
-      if (row.origin === 'subagent') return false
+      if (isHiddenOrigin(row)) return false
       if (scope.archived.has(sessionId)) return false
       if (scope.lifted.has(sessionId)) return false
       return true
@@ -1013,8 +1535,9 @@ window.__ModuleLoader__.load({
      * @param pinnedSessionIds - registry-global pin set, already on screen.
      * @returns live entries, their ids, and their count.
      */
-    function buildActiveView(items, byId, statuses, archivedSessionIds, pinnedSessionIds) {
-      const scope = railScope(items, byId, statuses, archivedSessionIds, pinnedSessionIds)
+    function buildActiveView(items, byId, statuses, archivedSessionIds, pinnedSessionIds, currentId, projectionsBySession) {
+      const scope = railScope(items, byId, statuses, archivedSessionIds, pinnedSessionIds, projectionsBySession)
+      const resolvedCurrent = currentRowSessionId(scope.sessions, currentId)
       const entries = []
       for (const sessionId of Object.keys(scope.sessions)) {
         if (!railEligible(scope, sessionId)) continue
@@ -1024,16 +1547,13 @@ window.__ModuleLoader__.load({
         const running = status?.running === true
           || (status?.running === undefined && row.running === true)
 
-        const agents = []
-        for (const childId of scope.children.get(sessionId) ?? []) {
-          const child = scope.sessions[childId]
-          if (child === null || child === undefined) continue
-          const childStatus = scope.statusMap?.get?.(childId)
-          const childRunning = childStatus?.running === undefined
-            ? child.running === true
-            : childStatus.running === true
-          if (childRunning) agents.push({ id: childId, title: sessionTitle(child, 'active.agent') })
-        }
+        const agents = runningAgents(
+          sessionId,
+          scope.children,
+          scope.sessions,
+          scope.statusMap,
+          scope.projectionsBySession,
+        )
 
         // A settled parent turn with a running subagent is still live work, so
         // the conversation stays in the rail until the last child stops.
@@ -1053,7 +1573,7 @@ window.__ModuleLoader__.load({
           agents,
           stamp: updatedAt,
           updatedAt,
-          current: (row.retainedBy?.mainView ?? 0) > 0,
+          current: sessionId === resolvedCurrent || (row.retainedBy?.mainView ?? 0) > 0,
         })
       }
 
@@ -1081,15 +1601,17 @@ window.__ModuleLoader__.load({
      * @param byId - Session summaries keyed by id.
      * @param statuses - Session UI status map (running / pendingInteraction).
      * @param archivedSessionIds - registry-global archive set.
+     * @param currentId - optional selected Session id.
      * @returns pending entries, oldest first, and their ids.
      */
-    function buildPendingView(items, byId, statuses, archivedSessionIds) {
+    function buildPendingView(items, byId, statuses, archivedSessionIds, currentId) {
       const scope = railScope(items, byId, statuses, archivedSessionIds, [])
+      const resolvedCurrent = currentRowSessionId(scope.sessions, currentId)
       const entries = []
       for (const sessionId of Object.keys(scope.sessions)) {
         const row = scope.sessions[sessionId]
         if (row === null || row === undefined) continue
-        if (row.origin === 'subagent') continue
+        if (isHiddenOrigin(row)) continue
         if (scope.archived.has(sessionId)) continue
         const status = scope.statusMap?.get?.(sessionId)
         const pendingKind = pendingKindOf(status)
@@ -1107,7 +1629,7 @@ window.__ModuleLoader__.load({
           mark: 'warning',
           stamp: updatedAt,
           updatedAt,
-          current: (row.retainedBy?.mainView ?? 0) > 0,
+          current: sessionId === resolvedCurrent || (row.retainedBy?.mainView ?? 0) > 0,
         })
       }
 
@@ -1140,14 +1662,23 @@ window.__ModuleLoader__.load({
      * @param pinnedSessionIds - registry-global pin set, already on screen.
      * @param watch - this mount's running/stopped observations.
      * @param now - render-time clock, epoch milliseconds.
-     * @returns finished entries, newest finish first, and their ids.
+     * @param currentId - optional selected Session id.
+     * @param projectionsBySession - optional DSH 0.3 session projections map.
+     * @returns finished entries, newest finish first, their ids, and earliest expiry.
      */
-    function buildRecentView(items, byId, statuses, archivedSessionIds, pinnedSessionIds, watch, now) {
-      const scope = railScope(items, byId, statuses, archivedSessionIds, pinnedSessionIds)
+    function buildRecentView(items, byId, statuses, archivedSessionIds, pinnedSessionIds, watch, now, currentId, projectionsBySession, windowMs = FINISHED_WINDOW_MS, dismissedIds) {
+      const scope = railScope(items, byId, statuses, archivedSessionIds, pinnedSessionIds, projectionsBySession)
+      const resolvedCurrent = currentRowSessionId(scope.sessions, currentId)
       const stoppedAt = watch !== null && typeof watch === 'object' ? watch.stoppedAt : undefined
+      const recentWindow = typeof windowMs === 'number' && Number.isFinite(windowMs) && windowMs > 0
+        ? windowMs
+        : FINISHED_WINDOW_MS
+      const dismissed = dismissedIds !== null && typeof dismissedIds?.has === 'function' ? dismissedIds : undefined
       const entries = []
+      let nextExpiryAt
       for (const sessionId of Object.keys(scope.sessions)) {
         if (!railEligible(scope, sessionId)) continue
+        if (dismissed?.has(sessionId)) continue
         const row = scope.sessions[sessionId]
         const status = scope.statusMap?.get?.(sessionId)
         if (status?.completionUnread !== true) continue
@@ -1163,23 +1694,31 @@ window.__ModuleLoader__.load({
         const updatedAt = typeof row.updatedAt === 'number' && Number.isFinite(row.updatedAt)
           ? row.updatedAt
           : 0
-        const fresh = isFresh(updatedAt, now)
-          || (stopped > 0 && now - stopped <= FINISHED_WINDOW_MS)
-        if (!fresh) continue
-        const finishedAt = stopped > 0 ? stopped : updatedAt
+        const updateFresh = isFresh(updatedAt, now, recentWindow)
+        const stopFresh = stopped > 0 && now - stopped <= recentWindow
+        if (!updateFresh && !stopFresh) continue
+        const finishedAt = stopFresh ? stopped : updatedAt
         if (finishedAt <= 0) continue
 
+        const latestStamp = Math.max(updateFresh ? updatedAt : 0, stopFresh ? stopped : 0)
+        if (latestStamp > 0) {
+          const expiresAt = latestStamp + recentWindow
+          if (nextExpiryAt === undefined || expiresAt < nextExpiryAt) nextExpiryAt = expiresAt
+        }
+
+        const failed = status?.completionFailed === true
         const workspaceKey = scope.ownerOf.has(sessionId) ? scope.ownerOf.get(sessionId) : ''
         entries.push({
           id: sessionId,
           title: sessionTitle(row, 'active.untitled'),
           workspace: scope.titles.get(workspaceKey) ?? '',
           key: workspaceKey,
-          mark: 'done',
+          mark: failed ? 'error' : 'done',
+          failed,
           stamp: finishedAt,
           finishedAt,
           updatedAt,
-          current: (row.retainedBy?.mainView ?? 0) > 0,
+          current: sessionId === resolvedCurrent || (row.retainedBy?.mainView ?? 0) > 0,
         })
       }
 
@@ -1190,7 +1729,75 @@ window.__ModuleLoader__.load({
         if (right.updatedAt !== left.updatedAt) return right.updatedAt - left.updatedAt
         return left.id < right.id ? -1 : left.id > right.id ? 1 : 0
       })
-      return { entries, ids: entries.map((entry) => entry.id), total: entries.length }
+      return { entries, ids: entries.map((entry) => entry.id), total: entries.length, nextExpiryAt }
+    }
+
+    /**
+     * Build the flat list of all non-archived, non-hidden conversations for
+     * notification diffing. Advancing the diff over every conversation ensures
+     * switching notification scope (`off` → `pinned` → `all`) never replays
+     * stale events that happened before the change.
+     */
+    function buildNotificationSessions(items, byId, statuses, archivedSessionIds, pinnedSessionIds, currentId, projectionsBySession) {
+      const sessions = byId !== null && typeof byId === 'object' ? byId : {}
+      const archived = new Set(Array.isArray(archivedSessionIds) ? archivedSessionIds : [])
+      const pinned = new Set(Array.isArray(pinnedSessionIds) ? pinnedSessionIds : [])
+      const statusMap = statuses !== null && typeof statuses?.get === 'function' ? statuses : undefined
+      const children = childMap(sessions, projectionsBySession)
+      const resolvedCurrent = currentRowSessionId(sessions, currentId)
+
+      const ownerOf = new Map()
+      const titles = new Map()
+      for (const workspace of Array.isArray(items) ? items : []) {
+        if (workspace === null || typeof workspace !== 'object') continue
+        const key = typeof workspace.workspaceId === 'string' ? workspace.workspaceId : ''
+        titles.set(key, typeof workspace.title === 'string' ? workspace.title : '')
+        for (const sessionId of Array.isArray(workspace.sessionIds) ? workspace.sessionIds : []) {
+          ownerOf.set(sessionId, key)
+        }
+      }
+
+      const list = []
+      for (const id of Object.keys(sessions)) {
+        const row = sessions[id]
+        if (row === null || row === undefined) continue
+        if (isHiddenOrigin(row) || row.blank === true) continue
+        if (archived.has(id)) continue
+        const key = ownerOf.has(id) ? ownerOf.get(id) : ''
+        const facts = sessionFacts(id, row, statusMap, children, sessions)
+        list.push({
+          id,
+          title: sessionTitle(row, 'pinned.untitled'),
+          workspace: titles.get(key) ?? '',
+          pinned: pinned.has(id),
+          pendingKind: facts.pendingKind,
+          running: facts.running,
+          completionUnread: facts.completionUnread,
+          completionFailed: facts.completionFailed,
+          current: id === resolvedCurrent || (row.retainedBy?.mainView ?? 0) > 0,
+        })
+      }
+      return list
+    }
+
+    /**
+     * Filter notification events by scope (`all` | `pinned` | `off`) and
+     * per-event preferences (`notifyWaiting`, `notifyFailed`, `notifyFinished`).
+     */
+    function filterNotificationEvents(events, prefs) {
+      if (!Array.isArray(events) || events.length === 0) return []
+      const scope = prefs?.notifyScope ?? 'all'
+      if (scope === 'off') return []
+      return events.filter((event) => {
+        if (scope === 'pinned' && event.session?.pinned !== true) return false
+        if (event.type === 'waiting') return prefs?.notifyWaiting !== false
+        if (event.type === 'finished') {
+          return event.session?.completionFailed === true
+            ? prefs?.notifyFailed !== false
+            : prefs?.notifyFinished !== false
+        }
+        return false
+      })
     }
 
     /**
@@ -1227,6 +1834,7 @@ window.__ModuleLoader__.load({
       const rows = new Map()
       if (byId === null || typeof byId !== 'object') return rows
       for (const [id, row] of Object.entries(byId)) {
+        if (isHiddenOrigin(row)) continue
         const parentId = row !== null && typeof row === 'object' && typeof row.parentId === 'string'
           ? row.parentId
           : ''
@@ -1269,7 +1877,7 @@ window.__ModuleLoader__.load({
         const row = `[data-row-key="session:${quote(id)}"]`
         rules.push(`${row}{padding-inline-start:calc(var(--dsh-sidebar-row-padding) - var(--dsh-sidebar-paint-inset) + var(--dsh-workspace-indent,0px) + 14px)}`)
         rules.push(
-          `${row}::before{content:"";flex:none;width:12px;height:12px;margin-right:1px;`,
+          `${row}:not([class*="dropBefore"])::before{content:"";flex:none;width:12px;height:12px;margin-right:1px;`,
           'background-color:var(--dsw-alias-label-tertiary);',
           '-webkit-mask:var(--dsws-branch-icon) center / 12px 12px no-repeat;',
           'mask:var(--dsws-branch-icon) center / 12px 12px no-repeat}',
@@ -1364,7 +1972,41 @@ window.__ModuleLoader__.load({
       '.dsws-rail-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
       '.dsws-rail-meta{color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:15px;',
       'overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
-      '@media (prefers-reduced-motion:reduce){.dsws-rail-glyph[data-kind="active"]::before{animation:none;opacity:.7}}',
+      '.dsws-rail-actions{display:none;align-items:center;gap:1px;flex:none;margin-left:4px}',
+      '.dsws-rail-row:hover .dsws-rail-actions,.dsws-rail-row:focus-within .dsws-rail-actions{display:inline-flex}',
+      '.dsws-rail-row:hover .dsws-rail-time,.dsws-rail-row:focus-within .dsws-rail-time{display:none}',
+      '.dsws-rail-action{width:22px;height:22px;display:inline-flex;align-items:center;justify-content:center;',
+      'padding:0;border:0;border-radius:var(--dsw-radius-sm);background:none;color:var(--dsw-alias-label-tertiary);',
+      'cursor:pointer;flex:none}',
+      '.dsws-rail-action:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}',
+      '.dsws-rail-action[data-pinned="true"]{color:var(--dsw-alias-state-business-primary)}',
+      '.dsws-rail-action:disabled{opacity:.45;cursor:default}',
+      '.dsws-topbar{display:flex;align-items:center;gap:6px;box-sizing:border-box;min-height:28px;',
+      'margin:0 2px 2px;padding:0 6px 0 8px;border-radius:var(--dsw-radius-md);',
+      'color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:17px;user-select:none}',
+      '.dsws-topbar-summary{flex:1;min-width:0;display:flex;align-items:center;gap:7px;overflow:hidden}',
+      '.dsws-topbar-idle{display:inline-flex;align-items:center;gap:5px;color:var(--dsw-alias-label-tertiary);',
+      'font-size:11px;line-height:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '.dsws-topbar-idledot{flex:none;width:5px;height:5px;border-radius:50%;background:var(--dsw-alias-label-tertiary);opacity:.55}',
+      '.dsws-topbar-pill{display:inline-flex;align-items:center;gap:4px;font-size:11px;line-height:16px;',
+      'font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--dsw-alias-label-secondary)}',
+      '.dsws-topbar-pilldot{flex:none;width:6px;height:6px;border-radius:50%}',
+      '.dsws-topbar-pilldot[data-tone="wait"]{background:var(--dsw-alias-state-warn-primary)}',
+      '.dsws-topbar-pilldot[data-tone="run"]{width:9px;height:9px;background-color:var(--dsw-static-deepseek-450);',
+      `-webkit-mask-image:${RING};mask-image:${RING};-webkit-mask-size:100% 100%;mask-size:100% 100%;`,
+      '-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;animation:dsws-spin 1.5s linear infinite}',
+      '.dsws-topbar-pilldot[data-tone="error"]{background:var(--dsw-alias-state-error-primary)}',
+      '.dsws-topbar-pilldot[data-tone="done"]{background:var(--dsw-alias-state-success-primary)}',
+      '.dsws-topbar-tools{display:inline-flex;align-items:center;gap:1px;flex:none}',
+      '.dsws-topbar-scope{height:20px;padding:0 6px;border:0;border-radius:999px;',
+      'background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary);',
+      'font:inherit;font-size:10px;line-height:20px;font-weight:500;cursor:pointer;flex:none}',
+      '.dsws-topbar-scope:hover{color:var(--dsw-alias-label-primary)}',
+      '.dsws-topbar-scope[data-scope="all"]{color:var(--dsw-alias-state-business-primary)}',
+      '.dsws-topbar-scope:focus-visible,.dsws-rail-action:focus-visible{',
+      'outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));',
+      'outline-offset:-2px}',
+      '@media (prefers-reduced-motion:reduce){.dsws-rail-glyph[data-kind="active"]::before,.dsws-topbar-pilldot[data-tone="run"]{animation:none;opacity:.7}}',
     ].join('')
 
     /**
@@ -1423,6 +2065,7 @@ window.__ModuleLoader__.load({
       '.dsws-pinned-notice-icon{flex:none;width:14px;height:14px;display:inline-flex;align-items:center;',
       'justify-content:center;margin-top:1px}',
       '.dsws-pinned-notice[data-kind="waiting"] .dsws-pinned-notice-icon{color:var(--dsw-alias-state-warn-primary)}',
+      '.dsws-pinned-notice[data-kind="failed"] .dsws-pinned-notice-icon{color:var(--dsw-alias-state-error-primary)}',
       '.dsws-pinned-notice[data-kind="finished"] .dsws-pinned-notice-icon{color:var(--dsw-alias-state-success-primary)}',
       '.dsws-pinned-notice[data-kind="test"] .dsws-pinned-notice-icon{color:var(--dsw-alias-state-business-primary)}',
       '.dsws-pinned-notice-text{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}',
@@ -1457,6 +2100,7 @@ window.__ModuleLoader__.load({
       'background:var(--dsw-alias-label-tertiary)}',
       '.dsws-pinned-group-flag[data-tone="warning"]::before{background:var(--dsw-alias-state-warn-primary)}',
       '.dsws-pinned-group-flag[data-tone="ongoing"]::before{background:var(--dsw-static-deepseek-450)}',
+      '.dsws-pinned-group-flag[data-tone="error"]::before{background:var(--dsw-alias-state-error-primary)}',
       '.dsws-pinned-group-flag[data-tone="done"]::before{background:var(--dsw-alias-state-success-primary)}',
       '.dsws-pinned-row{display:flex;align-items:center;box-sizing:border-box;width:100%;height:32px;',
       'margin:0;padding:0 6px 0 28px;border:0;border-radius:var(--dsw-radius-md);background:none;',
@@ -1469,6 +2113,8 @@ window.__ModuleLoader__.load({
       '.dsws-pinned-dot{flex:none;border-radius:50%;box-sizing:border-box}',
       '.dsws-pinned-dot[data-state="warning"]{width:6px;height:6px;background:var(--dsw-alias-state-warn-primary);',
       'box-shadow:0 0 0 2px color-mix(in srgb, var(--dsw-alias-state-warn-primary) 16%, transparent)}',
+      '.dsws-pinned-dot[data-state="error"]{width:6px;height:6px;background:var(--dsw-alias-state-error-primary);',
+      'box-shadow:0 0 0 2px color-mix(in srgb, var(--dsw-alias-state-error-primary) 16%, transparent)}',
       '.dsws-pinned-dot[data-state="done"]{width:6px;height:6px;background:var(--dsw-alias-state-success-primary);',
       'box-shadow:0 0 0 2px color-mix(in srgb, var(--dsw-alias-state-success-primary) 14%, transparent)}',
       '.dsws-pinned-dot[data-state="ongoing"]{width:10px;height:10px;background-color:var(--dsw-static-deepseek-450);',
@@ -1479,6 +2125,7 @@ window.__ModuleLoader__.load({
       'letter-spacing:normal;white-space:nowrap}',
       '.dsws-pinned-status[data-state="warning"]{color:var(--dsw-alias-state-warn-primary)}',
       '.dsws-pinned-status[data-state="ongoing"]{color:var(--dsw-static-deepseek-450)}',
+      '.dsws-pinned-status[data-state="error"]{color:var(--dsw-alias-state-error-primary)}',
       '.dsws-pinned-status[data-state="done"]{color:var(--dsw-alias-state-success-primary)}',
       '.dsws-pinned-time{flex:none;margin-left:6px;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:17px}',
       '.dsws-pinned-unpin{flex:none;width:22px;height:22px;margin-left:2px;display:inline-flex;',
@@ -1493,6 +2140,7 @@ window.__ModuleLoader__.load({
       'background:var(--dsw-alias-label-tertiary)}',
       '.dsws-statusbar-dot[data-tone="wait"]{background:var(--dsw-alias-state-warn-primary)}',
       '.dsws-statusbar-dot[data-tone="run"]{background:var(--dsw-static-deepseek-450)}',
+      '.dsws-statusbar-dot[data-tone="error"]{background:var(--dsw-alias-state-error-primary)}',
       '.dsws-statusbar-dot[data-tone="done"]{background:var(--dsw-alias-state-success-primary)}',
       '@media (prefers-reduced-motion:reduce){',
       '.dsws-pinned-dot[data-state="ongoing"]{animation:none;opacity:.7}',
@@ -1500,7 +2148,45 @@ window.__ModuleLoader__.load({
     ].join('')
 
     /**
-     * Diff the status of the pinned conversations against the previous render.
+     * Native-styled Settings card CSS for `WorkspaceStatusSettings` inside
+     * Settings → General (`settings.general.group`).
+     */
+    const SETTINGS_CSS = [
+      '.dsws-settings-list{display:flex;flex-direction:column}',
+      '.dsws-settings-row{display:flex;align-items:center;justify-content:space-between;gap:20px;',
+      'padding:14px 0;border-bottom:0.5px solid var(--dsw-alias-border-l2)}',
+      '.dsws-settings-row:last-child{border-bottom:none}',
+      '.dsws-settings-text{flex:1;min-width:0}',
+      '.dsws-settings-title{font-size:14px;line-height:20px;font-weight:400;color:var(--dsw-alias-label-primary)}',
+      '.dsws-settings-desc{margin-top:3px;font-size:12px;line-height:17px;color:var(--dsw-alias-label-secondary)}',
+      '.dsws-settings-seg{display:inline-flex;align-items:center;gap:2px;padding:2px;border-radius:var(--dsw-radius-md);',
+      'background:var(--dsw-alias-interactive-bg-hover);flex:none}',
+      '.dsws-settings-segbtn{height:26px;padding:0 10px;border:0;border-radius:var(--dsw-radius-sm);background:transparent;',
+      'color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;line-height:26px;cursor:pointer;white-space:nowrap}',
+      '.dsws-settings-segbtn:hover{color:var(--dsw-alias-label-primary)}',
+      '.dsws-settings-segbtn[data-active="true"]{background:var(--dsw-specific-sidebar-fill,var(--dsw-alias-settings-card-fill,#fff));',
+      'color:var(--dsw-alias-label-primary);font-weight:500;box-shadow:0 1px 2px rgba(0,0,0,.08)}',
+      '.dsws-settings-chips{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px;flex:none;max-width:58%}',
+      '.dsws-settings-chip{height:26px;padding:0 10px;border:0.5px solid var(--dsw-alias-border-l2);border-radius:999px;',
+      'background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;line-height:24px;cursor:pointer}',
+      '.dsws-settings-chip:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}',
+      '.dsws-settings-chip[data-on="true"]{border-color:var(--dsw-alias-state-business-primary);',
+      'background:color-mix(in srgb, var(--dsw-alias-state-business-primary) 12%, transparent);',
+      'color:var(--dsw-alias-state-business-primary);font-weight:500}',
+      '.dsws-settings-chip:disabled{opacity:.45;cursor:default}',
+      '.dsws-settings-switch{position:relative;flex:none;width:36px;height:20px;padding:0;border:0;border-radius:999px;',
+      'background:var(--dsw-alias-border-l2);cursor:pointer;transition:background-color .15s ease}',
+      '.dsws-settings-switch[aria-checked="true"]{background:var(--dsw-alias-state-business-primary)}',
+      '.dsws-settings-switchthumb{position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;',
+      'background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.18);transition:transform .15s ease}',
+      '.dsws-settings-switch[aria-checked="true"] .dsws-settings-switchthumb{transform:translateX(16px)}',
+      '.dsws-settings-segbtn:focus-visible,.dsws-settings-chip:focus-visible,.dsws-settings-switch:focus-visible{',
+      'outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));',
+      'outline-offset:1px}',
+    ].join('')
+
+    /**
+     * Diff the status of conversations against the previous render.
      *
      * Only transitions produce events: the first observation of a session is
      * silent (so reloading the app with a conversation already waiting does not
@@ -1520,7 +2206,9 @@ window.__ModuleLoader__.load({
         const running = session.running === true
         const completionUnread = session.completionUnread === true
         const state = { pendingKind, running, completionUnread }
-        const prior = previous instanceof Map ? previous.get(session.id) : undefined
+        const prior = previous !== null && typeof previous?.get === 'function'
+          ? previous.get(session.id)
+          : undefined
         if (prior === undefined) {
           next.set(session.id, state)
           continue
@@ -1547,6 +2235,13 @@ window.__ModuleLoader__.load({
           title: message('notify.waiting.title', { title: event.session.title }),
           body: message('notify.waiting.body', { reason: message(reasonKey), workspace }),
           tag: `dsws:${event.session.id}:waiting:${event.session.pendingKind ?? 'default'}`,
+        }
+      }
+      if (event.session.completionFailed === true) {
+        return {
+          title: message('notify.failed.title', { title: event.session.title }),
+          body: message('notify.failed.body', { workspace }),
+          tag: `dsws:${event.session.id}:failed`,
         }
       }
       return {
@@ -1600,21 +2295,31 @@ window.__ModuleLoader__.load({
           : window.AudioContext ?? window.webkitAudioContext
         if (typeof Ctx !== 'function') return
         audioContext = audioContext ?? new Ctx()
-        if (audioContext.state === 'suspended') audioContext.resume().catch(() => {})
-        const start = audioContext.currentTime
-        for (const [index, frequency] of [880, 1174.66].entries()) {
-          const oscillator = audioContext.createOscillator()
-          const gain = audioContext.createGain()
-          const at = start + index * 0.08
-          oscillator.type = 'sine'
-          oscillator.frequency.value = frequency
-          gain.gain.setValueAtTime(0.0001, at)
-          gain.gain.exponentialRampToValueAtTime(0.06, at + 0.012)
-          gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.13)
-          oscillator.connect(gain)
-          gain.connect(audioContext.destination)
-          oscillator.start(at)
-          oscillator.stop(at + 0.14)
+        const schedule = () => {
+          try {
+            const start = audioContext.currentTime
+            for (const [index, frequency] of [880, 1174.66].entries()) {
+              const oscillator = audioContext.createOscillator()
+              const gain = audioContext.createGain()
+              const at = start + index * 0.08
+              oscillator.type = 'sine'
+              oscillator.frequency.value = frequency
+              gain.gain.setValueAtTime(0.0001, at)
+              gain.gain.exponentialRampToValueAtTime(0.06, at + 0.012)
+              gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.13)
+              oscillator.connect(gain)
+              gain.connect(audioContext.destination)
+              oscillator.start(at)
+              oscillator.stop(at + 0.14)
+            }
+          } catch {
+            // Audio is optional; never surface a failure.
+          }
+        }
+        if (audioContext.state === 'suspended') {
+          Promise.resolve(audioContext.resume()).then(schedule).catch(() => {})
+        } else {
+          schedule()
         }
       } catch {
         // Audio is optional; never surface a failure.
@@ -1714,6 +2419,80 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Whether the sidebar is collapsed into its narrow icon rail.
+     *
+     * Prefers the `wide` owner prop that `SidebarRoot` hands to
+     * `sidebar.footer.action`. Falls back to walking ancestors from `region`
+     * up to `document.body`, because in DSH 0.3 the `_collapsed` class lives
+     * on `SidebarRoot`'s `.root` element — two levels above `.scrollArea`.
+     *
+     * @param region - the `.regionArea` element inside the sidebar.
+     * @param wide - optional `wide` owner prop from `SidebarRoot`.
+     * @returns true when the sidebar is collapsed to its icon rail.
+     */
+    function isSidebarCollapsed(region, wide) {
+      if (typeof wide === 'boolean') return !wide
+      const body = typeof document === 'undefined' ? null : document.body
+      let current = region?.parentElement ?? null
+      while (current !== null && current !== undefined && current !== body) {
+        if (typeof current.getAttribute === 'function'
+          && current.getAttribute('data-sidebar-collapsed') === 'true') {
+          return true
+        }
+        const tokens = current.classList
+        if (tokens !== null && tokens !== undefined) {
+          for (const token of Array.from(tokens)) {
+            if (typeof token === 'string' && token.endsWith('_collapsed')) return true
+          }
+        }
+        current = current.parentElement
+      }
+      return false
+    }
+
+    /**
+     * Find the nearest sidebar root ancestor (`*_root`) so class mutations on
+     * collapse/expand can be observed alongside `.scrollArea` child mutations.
+     */
+    function findSidebarRoot(region) {
+      const body = typeof document === 'undefined' ? null : document.body
+      let current = region?.parentElement ?? null
+      while (current !== null && current !== undefined && current !== body) {
+        const tokens = current.classList
+        if (tokens !== null && tokens !== undefined) {
+          for (const token of Array.from(tokens)) {
+            if (typeof token === 'string' && token.endsWith('_root')) return current
+          }
+        }
+        current = current.parentElement
+      }
+      return region?.parentElement?.parentElement ?? null
+    }
+
+    /**
+     * Compute the 4-track `grid-template-rows` override that lets the portal
+     * host occupy row 3 (the narrow spacer track) without freezing row 4
+     * (`.regionArea`) to a stale pixel height from `getComputedStyle`.
+     *
+     * On DSH 0.3, `.scrollArea` scrolls (`flows === 'outer'`) and row 4 is
+     * `max-content` (with `WorkspaceBrowser` capping itself to `100cqh`). On
+     * DSH 0.2.2, `.scrollArea` is a fixed non-scrolling grid whose row 4 is
+     * `minmax(0, 1fr)`. Row 3 uses `minmax(<spacer>, max-content)` so it
+     * preserves the native gutter when empty/collapsed and expands to content
+     * when rails are shown.
+     *
+     * @param computedRows - resolved `getComputedStyle(area).gridTemplateRows`.
+     * @param flowsOuter - whether an ancestor already owns sidebar scrolling.
+     * @returns the CSS `grid-template-rows` value, or null when no patch applies.
+     */
+    function computeGridTemplateRows(computedRows, flowsOuter) {
+      const tracks = String(computedRows ?? '').split(' ').filter(Boolean)
+      if (tracks.length !== 4 || !(parseFloat(tracks[2]) < 6)) return null
+      const row4 = flowsOuter ? 'max-content' : 'minmax(0, 1fr)'
+      return `${tracks[0]} max-content minmax(${tracks[2]}, max-content) ${row4}`
+    }
+
+    /**
      * Insert the portal container before the browser region and keep it there.
      *
      * The container is a sibling of the region inside the sidebar column, so it
@@ -1722,65 +2501,109 @@ window.__ModuleLoader__.load({
      * if a shell re-render removes it and mirrors the sidebar's collapsed
      * state so the rails disappear with the wide layout.
      * @param marker - the mount's own DOM node, used only to prove React mounted us.
-     * @returns the container plus its disposer, or null outside a browser DOM.
+     * @param initialWide - optional `wide` owner prop from `SidebarRoot`.
+     * @returns the container, `sync(wide)` updater, and disposer, or null outside a browser DOM.
      */
-    function attachPinnedHost(marker) {
+    function attachPinnedHost(marker, initialWide) {
       if (typeof document === 'undefined' || marker === null) return null
       const region = document.querySelector(REGION_SELECTOR)
       if (region === null || region.parentElement === null) return null
-      const parent = region.parentElement
 
       const host = document.createElement('div')
       host.className = 'dsws-pinned'
       host.setAttribute(SECTION_ATTR, '')
 
-      let scrollParent = null
+      let wideHint = initialWide
+      let measuredParent = null
+      let lastCollapsed = null
+      let patchedArea = null
+      let observedParent = null
+      let observedRoot = null
+
+      const restoreArea = () => {
+        if (patchedArea === null) return
+        try {
+          patchedArea.element.style.gridTemplateRows = patchedArea.previous
+        } catch {
+          // Element may no longer be mutable; ignore during teardown.
+        }
+        patchedArea = null
+      }
+
+      const observer = typeof MutationObserver === 'function'
+        ? new MutationObserver(() => { place() })
+        : null
+
+      const rebindObservers = (parent, root) => {
+        if (observer === null) return
+        if (observedParent === parent && observedRoot === root) return
+        observer.disconnect()
+        observedParent = parent
+        observedRoot = root
+        observer.observe(parent, { childList: true, attributes: true, attributeFilter: ['class'] })
+        if (root !== null && root !== parent) {
+          observer.observe(root, { attributes: true, attributeFilter: ['class', 'data-sidebar-collapsed'] })
+        }
+      }
+
       const place = () => {
         const current = document.querySelector(REGION_SELECTOR)
         if (current === null || current.parentElement === null) return
-        if (host.parentElement !== current.parentElement || host.nextElementSibling !== current) {
-          current.parentElement.insertBefore(host, current)
+        const area = current.parentElement
+        const root = findSidebarRoot(current)
+        rebindObservers(area, root)
+
+        if (host.parentElement !== area || host.nextElementSibling !== current) {
+          area.insertBefore(host, current)
         }
-        // DSH 0.3 keeps the region and the rail host inside the sidebar's own
-        // scroll area. Flowing with that scroller keeps every row reachable;
-        // only a rail outside one keeps its own capped list (see the CSS).
-        // Re-measure only when the host lands in a different parent: the walk
-        // reads computed styles, and the observer fires on every list change.
-        if (scrollParent !== host.parentElement) {
-          scrollParent = host.parentElement
+
+        const collapsed = isSidebarCollapsed(current, wideHint)
+        if (host.getAttribute('data-rail') !== String(collapsed)) {
+          host.setAttribute('data-rail', String(collapsed))
+        }
+
+        // While collapsed, `.scrollArea` switches to `display: flex; overflow: visible`.
+        // Skip scroll/grid measurement until expanded so a cold-collapsed launch
+        // never caches `data-scroll="self"` or skips grid placement on expand.
+        if (collapsed) {
+          lastCollapsed = true
+          return
+        }
+
+        const parentChanged = measuredParent !== area
+        if (parentChanged || lastCollapsed !== false) {
+          measuredParent = area
+          lastCollapsed = false
           const flows = scrollsWithAncestor(host) ? 'outer' : 'self'
           if (host.getAttribute('data-scroll') !== flows) host.setAttribute('data-scroll', flows)
         }
-        // DSH 0.2.2 lays the sidebar scroll area out as a grid with fixed rows,
-        // and the panel list (2/2) plus the workspaces region (4/2) claim their
-        // cells explicitly. A bare sibling is auto-placed into the 4px gutter
-        // and disappears, so claim the spacer row and let it size to content.
-        const area = current.parentElement
+
         const laid = typeof window === 'undefined' ? undefined : window.getComputedStyle(area)
         if (laid !== undefined && laid.display === 'grid') {
           host.style.gridColumn = '2'
           host.style.gridRow = '3'
-          const tracks = (laid.gridTemplateRows ?? '').split(' ').filter(Boolean)
-          if (tracks.length === 4 && parseFloat(tracks[2]) < 6) {
-            // Grow only the spacer row the host claims; a later shell may give
-            // the region row a bounded track and that must survive.
-            area.style.gridTemplateRows = `${tracks[0]} max-content max-content ${tracks[3]}`
+          if (patchedArea !== null && patchedArea.element !== area) restoreArea()
+          if (patchedArea === null) {
+            const flowsOuter = host.getAttribute('data-scroll') === 'outer'
+            const nextRows = computeGridTemplateRows(laid.gridTemplateRows, flowsOuter)
+            if (nextRows !== null) {
+              patchedArea = { element: area, previous: area.style.gridTemplateRows ?? '' }
+              area.style.gridTemplateRows = nextRows
+            }
           }
-        }
-        const collapsed = Array.from(current.parentElement.classList ?? [])
-          .some((token) => token.endsWith('_collapsed'))
-        if (host.getAttribute('data-rail') !== String(collapsed)) {
-          host.setAttribute('data-rail', String(collapsed))
         }
       }
 
       place()
-      const observer = new MutationObserver(place)
-      observer.observe(parent, { childList: true, attributes: true, attributeFilter: ['class'] })
       return {
         host,
+        sync(nextWide) {
+          wideHint = nextWide
+          place()
+        },
         dispose() {
-          observer.disconnect()
+          if (observer !== null) observer.disconnect()
+          restoreArea()
           host.remove()
         },
       }
@@ -1796,14 +2619,18 @@ window.__ModuleLoader__.load({
      * rail is open, so "42min" keeps counting between feed updates; the tick
      * stops with the section and costs one timer, not a poll.
      */
-    function RailSection({ kind, model, openSession }) {
+    function RailSection({ kind, model, openSession, pinSession, unpinSession, markRead, pinnedIds }) {
       const [view, setView] = React.useState(() => readRailView(kind))
       const [clock, setClock] = React.useState(() => Date.now())
+      const [busy, setBusy] = React.useState(() => ({}))
       const expanded = view.collapsed !== true
       const isPending = kind === 'pending'
       const isRecent = kind === 'recent'
       const title = message(isRecent ? 'recent.title' : isPending ? 'pending.title' : 'active.title')
       const aria = message(isRecent ? 'recent.sectionAria' : isPending ? 'pending.sectionAria' : 'active.sectionAria')
+      const pinnedSet = pinnedIds instanceof Set
+        ? pinnedIds
+        : new Set(Array.isArray(pinnedIds) ? pinnedIds : [])
 
       React.useEffect(() => {
         if (!expanded || model.total === 0) return undefined
@@ -1819,6 +2646,21 @@ window.__ModuleLoader__.load({
           ...previous,
           collapsed: !(previous.collapsed === true),
         }))
+      }
+
+      const runAction = (key, fn) => {
+        if (busy[key] === true || typeof fn !== 'function') return
+        setBusy((previous) => ({ ...previous, [key]: true }))
+        Promise.resolve()
+          .then(() => fn())
+          .catch(() => {})
+          .finally(() => {
+            setBusy((previous) => {
+              const next = { ...previous }
+              delete next[key]
+              return next
+            })
+          })
       }
 
       const rows = [h(
@@ -1848,7 +2690,7 @@ window.__ModuleLoader__.load({
           const workspace = entry.workspace !== '' ? entry.workspace : message('activity.unnamed')
           const meta = []
           if (isPending) meta.push(message(pendingReasonKey(entry.pendingKind)))
-          else if (isRecent) meta.push(message('recent.finished'))
+          else if (isRecent) meta.push(message(entry.failed === true ? 'recent.failed' : 'recent.finished'))
           meta.push(workspace)
           if (!isPending && !isRecent && entry.agents.length > 0) {
             meta.push(entry.agents.length === 1
@@ -1861,6 +2703,50 @@ window.__ModuleLoader__.load({
             })}`
             : ''
           const time = relativeTime(entry.stamp ?? entry.updatedAt, clock)
+          const isPinned = pinnedSet.has(entry.id)
+          const actionButtons = []
+          if (isRecent && typeof markRead === 'function') {
+            const readKey = `read:${entry.id}`
+            actionButtons.push(h(
+              'button',
+              {
+                key: 'read',
+                type: 'button',
+                className: 'dsws-rail-action',
+                title: message('rail.markRead'),
+                'aria-label': message('rail.markReadAria', { title: entry.title }),
+                disabled: busy[readKey] === true,
+                onClick: (event) => {
+                  event.stopPropagation()
+                  runAction(readKey, () => markRead(entry.id))
+                },
+              },
+              checkIcon(13),
+            ))
+          }
+          const canTogglePin = isPinned ? typeof unpinSession === 'function' : typeof pinSession === 'function'
+          if (canTogglePin) {
+            const pinKey = `pin:${entry.id}`
+            actionButtons.push(h(
+              'button',
+              {
+                key: 'pin',
+                type: 'button',
+                className: 'dsws-rail-action',
+                'data-pinned': isPinned ? 'true' : 'false',
+                title: isPinned ? message('pinned.unpin') : message('rail.pin'),
+                'aria-label': isPinned
+                  ? message('pinned.unpinAria', { title: entry.title })
+                  : message('rail.pinAria', { title: entry.title }),
+                disabled: busy[pinKey] === true,
+                onClick: (event) => {
+                  event.stopPropagation()
+                  runAction(pinKey, () => (isPinned ? unpinSession(entry.id) : pinSession(entry.id)))
+                },
+              },
+              pinIcon(13),
+            ))
+          }
           rows.push(h(
             'div',
             {
@@ -1889,7 +2775,14 @@ window.__ModuleLoader__.load({
               h('span', { className: 'dsws-rail-title' }, entry.title),
               h('span', { className: 'dsws-rail-meta' }, meta.join(' · ')),
             ),
-            time === '' ? null : h('span', { className: 'dsws-pinned-time' }, time),
+            time === ''
+              ? null
+              : h('span', {
+                className: actionButtons.length > 0 ? 'dsws-pinned-time dsws-rail-time' : 'dsws-pinned-time',
+              }, time),
+            actionButtons.length === 0
+              ? null
+              : h('span', { className: 'dsws-rail-actions' }, actionButtons),
           ))
         }
       }
@@ -1902,21 +2795,203 @@ window.__ModuleLoader__.load({
       }, rows)
     }
 
+    /** In-app notice stack rendered at the top of the portal host (works with or without pins). */
+    function NoticeList({ notices, onDismiss, onOpen }) {
+      if (!Array.isArray(notices) || notices.length === 0) return null
+      return h(
+        'div',
+        {
+          className: 'dsws-pinned-notices',
+          role: 'status',
+          'aria-live': 'polite',
+        },
+        notices.map((notice) => {
+          const clickable = typeof notice.sessionId === 'string'
+          return h(
+            'div',
+            {
+              key: notice.id,
+              className: 'dsws-pinned-notice',
+              'data-kind': notice.kind,
+              role: clickable ? 'button' : undefined,
+              tabIndex: clickable ? 0 : undefined,
+              onClick: clickable
+                ? () => { onDismiss(notice.id); onOpen(notice.sessionId) }
+                : undefined,
+              onKeyDown: clickable
+                ? (event) => {
+                  if (event.key !== 'Enter' && event.key !== ' ') return
+                  event.preventDefault()
+                  onDismiss(notice.id)
+                  onOpen(notice.sessionId)
+                }
+                : undefined,
+            },
+            h(
+              'span',
+              { className: 'dsws-pinned-notice-icon' },
+              notice.kind === 'test'
+                ? bellIcon()
+                : h('span', {
+                  className: 'dsws-pinned-dot',
+                  'data-state': notice.kind === 'waiting'
+                    ? 'warning'
+                    : notice.kind === 'failed'
+                      ? 'error'
+                      : 'done',
+                }),
+            ),
+            h(
+              'span',
+              { className: 'dsws-pinned-notice-text' },
+              h('span', { className: 'dsws-pinned-notice-title' }, notice.title),
+              h('span', { className: 'dsws-pinned-notice-body' }, notice.body),
+            ),
+            h('button', {
+              type: 'button',
+              className: 'dsws-pinned-notice-close',
+              'aria-label': message('notify.dismiss'),
+              onClick: (event) => { event.stopPropagation(); onDismiss(notice.id) },
+            }, '\u00d7'),
+          )
+        }),
+      )
+    }
+
+    /**
+     * Compact always-available sidebar status bar above the rails:
+     * shows live activity counts (or "All clear" when idle) plus always-reachable
+     * notification scope, bell, and sound controls even when nothing is pinned.
+     */
+    function StatusBar({ totals, prefs, permission, onToggleNotifications, onCycleScope, onToggleSound }) {
+      const pills = []
+      if ((totals?.waiting ?? 0) > 0) {
+        pills.push(['wait', totals.waiting, message('activity.waiting', { n: totals.waiting })])
+      }
+      if ((totals?.running ?? 0) > 0) {
+        pills.push(['run', totals.running, message('activity.running', { n: totals.running })])
+      }
+      if ((totals?.error ?? 0) > 0) {
+        pills.push(['error', totals.error, message('activity.failed', { n: totals.error })])
+      }
+      if ((totals?.done ?? 0) > 0) {
+        pills.push(['done', totals.done, message('activity.done', { n: totals.done })])
+      }
+
+      const notificationsOn = prefs.notifyScope !== 'off'
+      const bellTitle = permission === 'denied' && notificationsOn
+        ? message('notify.blocked')
+        : permission === 'default' && notificationsOn
+          ? message('notify.permissionNeeded')
+          : notificationsOn
+            ? message('notify.disable')
+            : message('notify.enableAll')
+      const scopeLabel = prefs.notifyScope === 'pinned'
+        ? message('notify.scope.pinned')
+        : message('notify.scope.all')
+      const scopeTitle = prefs.notifyScope === 'pinned'
+        ? message('notify.scopeTooltip.pinned')
+        : message('notify.scopeTooltip.all')
+
+      return h(
+        'div',
+        { className: 'dsws-topbar', role: 'region', 'aria-label': message('statusbar.aria') },
+        h(
+          'div',
+          { className: 'dsws-topbar-summary' },
+          pills.length === 0
+            ? h(
+              'span',
+              { className: 'dsws-topbar-idle' },
+              h('span', { className: 'dsws-topbar-idledot', 'aria-hidden': 'true' }),
+              message('statusbar.allClear'),
+            )
+            : pills.map(([tone, count, tip]) => h(
+              'span',
+              { key: tone, className: 'dsws-topbar-pill', title: tip },
+              h('span', { className: 'dsws-topbar-pilldot', 'data-tone': tone, 'aria-hidden': 'true' }),
+              String(count),
+            )),
+        ),
+        h(
+          'span',
+          { className: 'dsws-topbar-tools' },
+          notificationsOn
+            ? h('button', {
+              type: 'button',
+              className: 'dsws-topbar-scope',
+              'data-scope': prefs.notifyScope,
+              title: scopeTitle,
+              'aria-label': scopeTitle,
+              onClick: onCycleScope,
+            }, scopeLabel)
+            : null,
+          h('button', {
+            type: 'button',
+            className: 'dsws-pinned-tool',
+            title: bellTitle,
+            'aria-label': bellTitle,
+            'aria-pressed': String(notificationsOn),
+            'data-on': notificationsOn ? 'true' : 'false',
+            'data-blocked': permission === 'denied' ? 'true' : 'false',
+            onClick: onToggleNotifications,
+          }, bellIcon()),
+          h('button', {
+            type: 'button',
+            className: 'dsws-pinned-tool',
+            title: prefs.notifySound ? message('notify.soundOn') : message('notify.soundOff'),
+            'aria-label': prefs.notifySound ? message('notify.soundOn') : message('notify.soundOff'),
+            'aria-pressed': String(prefs.notifySound),
+            'data-on': prefs.notifySound ? 'true' : 'false',
+            onClick: onToggleSound,
+          }, volumeIcon()),
+        ),
+      )
+    }
+
+    /** Read the live Notification permission, tolerating runtimes without Notification. */
+    function readNotificationPermission() {
+      const api = typeof Notification === 'undefined' ? NOTIFICATION_API : Notification
+      return api === undefined ? 'unsupported' : api.permission
+    }
+
     /**
      * The pinned section. Rendered through the portal; walks the pin set from
      * the Workspace feed, groups it per Workspace, and unpins through the
      * Workspace service so the official tree and this section update together.
+     *
+     * When `managedNotifications` is passed by {@link WorkspaceStatus}, the
+     * parent owns all-conversation notification diffing and the shared notice
+     * list; `showTools` controls whether inline bell/speaker buttons still
+     * render in this header (used when the top status bar is hidden).
      */
-    function PinnedSection({ model, openSession, unpinSession }) {
+    function PinnedSection({
+      model,
+      openSession,
+      unpinSession,
+      managedNotifications,
+      showTools = true,
+    }) {
       const [view, setView] = React.useState(readViewState)
+      const [clock, setClock] = React.useState(() => Date.now())
       const [pending, setPending] = React.useState(() => ({}))
       const [notifyPrefs, setNotifyPrefs] = React.useState(readNotificationPrefs)
-      const [permission, setPermission] = React.useState(
-        () => NOTIFICATION_API === undefined ? 'unsupported' : NOTIFICATION_API.permission,
-      )
+      const [permission, setPermission] = React.useState(readNotificationPermission)
+      const askedPermissionRef = React.useRef(false)
       const notifyStateRef = React.useRef(new Map())
       const [notices, setNotices] = React.useState([])
       const noticeTimers = React.useRef(new Map())
+      const sectionOpen = view.sectionCollapsed !== true
+      const isManaged = managedNotifications !== null && typeof managedNotifications === 'object'
+
+      React.useEffect(() => {
+        if (!sectionOpen || model.total === 0) return undefined
+        if (typeof setInterval !== 'function') return undefined
+        const timer = setInterval(() => setClock(Date.now()), 30_000)
+        return () => {
+          clearInterval(timer)
+        }
+      }, [sectionOpen, model.total])
 
       const dismissNotice = (id) => {
         const timer = noticeTimers.current.get(id)
@@ -1929,12 +3004,24 @@ window.__ModuleLoader__.load({
 
       const pushNotice = (notice) => {
         const id = `${notice.sessionId ?? 'notice'}:${Date.now()}:${Math.random().toString(36).slice(2, 6)}`
-        setNotices((previous) => [...previous.slice(-2), { ...notice, id }])
-        const timer = setTimeout(() => {
-          noticeTimers.current.delete(id)
-          setNotices((previous) => previous.filter((entry) => entry.id !== id))
-        }, 8000)
-        noticeTimers.current.set(id, timer)
+        setNotices((previous) => {
+          const evicted = previous.slice(0, Math.max(0, previous.length - 2))
+          for (const old of evicted) {
+            const oldTimer = noticeTimers.current.get(old.id)
+            if (oldTimer !== undefined) {
+              clearTimeout(oldTimer)
+              noticeTimers.current.delete(old.id)
+            }
+          }
+          return [...previous.slice(-2), { ...notice, id }]
+        })
+        if (typeof setTimeout === 'function') {
+          const timer = setTimeout(() => {
+            noticeTimers.current.delete(id)
+            setNotices((previous) => previous.filter((entry) => entry.id !== id))
+          }, 8000)
+          noticeTimers.current.set(id, timer)
+        }
       }
 
       React.useEffect(() => () => {
@@ -1945,19 +3032,22 @@ window.__ModuleLoader__.load({
       // The permission can change outside the renderer (OS settings); re-read
       // it when the section mounts so the bell state matches reality.
       React.useEffect(() => {
-        if (NOTIFICATION_API === undefined) return
-        setPermission(NOTIFICATION_API.permission)
-      }, [])
+        if (isManaged) return
+        setPermission(readNotificationPermission())
+      }, [isManaged])
 
-      // Deliver transitions for pinned conversations only. The previous map
-      // advances even while notifications are off, so turning them on cannot
-      // replay history.
+      // Standalone fallback delivery (used when PinnedSection is mounted directly
+      // without WorkspaceStatus managing all-conversation notifications).
       React.useEffect(() => {
+        if (isManaged) return
         const pinnedSessions = model.groups.flatMap((group) => group.sessions)
         const { events, next } = notificationEvents(notifyStateRef.current, pinnedSessions)
         notifyStateRef.current = next
         if (events.length === 0) return
         if (!notifyPrefs.enabled) return
+        const api = typeof Notification === 'undefined' ? NOTIFICATION_API : Notification
+        const livePermission = readNotificationPermission()
+        if (livePermission !== permission) setPermission(livePermission)
         const focused = typeof document !== 'undefined' && typeof document.hasFocus === 'function'
           ? document.hasFocus()
           : true
@@ -1966,19 +3056,21 @@ window.__ModuleLoader__.load({
           const session = event.session
           if (session.current === true && focused) continue
           const content = notificationContent(event)
-          // In-app notice always (it is the fallback when the OS refuses or
-          // the window is focused); the OS notification only when the window
-          // is in the background and the platform granted permission.
+          const noticeKind = event.type === 'waiting'
+            ? 'waiting'
+            : session.completionFailed === true
+              ? 'failed'
+              : 'finished'
           pushNotice({
             sessionId: session.id,
-            kind: event.type,
+            kind: noticeKind,
             title: content.title,
             body: content.body,
           })
           delivered = true
-          if (!focused && permission === 'granted') {
+          if (!focused && api !== undefined && livePermission === 'granted') {
             try {
-              const notification = new NOTIFICATION_API(content.title, {
+              const notification = new api(content.title, {
                 body: content.body,
                 tag: content.tag,
               })
@@ -1993,15 +3085,16 @@ window.__ModuleLoader__.load({
           }
         }
         if (delivered && notifyPrefs.sound) playChime()
-      }, [model, notifyPrefs.enabled, notifyPrefs.sound, permission, openSession])
+      }, [isManaged, model, notifyPrefs.enabled, notifyPrefs.sound, permission, openSession])
 
-      const sendTestNotification = (osAllowed = permission === 'granted') => {
+      const sendTestNotification = (osAllowed = readNotificationPermission() === 'granted') => {
+        const api = typeof Notification === 'undefined' ? NOTIFICATION_API : Notification
         const title = message('notify.enabled.title')
         const body = message('notify.enabled.body')
         pushNotice({ kind: 'test', title, body })
-        if (NOTIFICATION_API !== undefined && osAllowed) {
+        if (api !== undefined && osAllowed) {
           try {
-            new NOTIFICATION_API(title, { body, tag: 'dsws:enabled' })
+            new api(title, { body, tag: 'dsws:enabled' })
           } catch {
             // Permission may be denied between the check and the constructor.
           }
@@ -2009,37 +3102,52 @@ window.__ModuleLoader__.load({
       }
 
       const toggleNotifications = () => {
-        if (NOTIFICATION_API !== undefined && permission === 'default') {
-          // First use: ask for the OS permission, then keep notifications on
-          // and show the one-off test notice. A denial still leaves the
-          // in-app notices available.
-          Promise.resolve(NOTIFICATION_API.requestPermission())
+        if (isManaged) {
+          managedNotifications.onToggleNotifications()
+          return
+        }
+        const api = typeof Notification === 'undefined' ? NOTIFICATION_API : Notification
+        const livePermission = readNotificationPermission()
+        if (livePermission !== permission) setPermission(livePermission)
+
+        const shouldPrompt = api !== undefined
+          && livePermission === 'default'
+          && (!notifyPrefs.enabled || !askedPermissionRef.current)
+        if (shouldPrompt) {
+          askedPermissionRef.current = true
+          Promise.resolve(api.requestPermission())
             .then((result) => {
               setPermission(result)
-              setNotifyPrefs(writeNotificationPrefs({ ...notifyPrefs, enabled: true }))
+              setNotifyPrefs((previous) => writeNotificationPrefs({ ...previous, enabled: true }))
               sendTestNotification(result === 'granted')
             })
             .catch(() => {
-              setNotifyPrefs(writeNotificationPrefs({ ...notifyPrefs, enabled: true }))
+              setNotifyPrefs((previous) => writeNotificationPrefs({ ...previous, enabled: true }))
               sendTestNotification(false)
             })
           return
         }
-        const enabled = !notifyPrefs.enabled
-        setNotifyPrefs(writeNotificationPrefs({ ...notifyPrefs, enabled }))
-        if (enabled) sendTestNotification()
+        const nextEnabled = !notifyPrefs.enabled
+        setNotifyPrefs((previous) => writeNotificationPrefs({ ...previous, enabled: nextEnabled }))
+        if (nextEnabled) sendTestNotification(livePermission === 'granted')
       }
 
       const toggleSound = () => {
+        if (isManaged) {
+          managedNotifications.onToggleSound()
+          return
+        }
         const sound = !notifyPrefs.sound
-        setNotifyPrefs(writeNotificationPrefs({ ...notifyPrefs, sound }))
+        setNotifyPrefs((previous) => writeNotificationPrefs({ ...previous, sound }))
         if (sound) playChime()
       }
 
-      const notificationsOn = notifyPrefs.enabled
-      const bellTitle = permission === 'denied' && notificationsOn
+      const activePermission = isManaged ? managedNotifications.permission : permission
+      const notificationsOn = isManaged ? managedNotifications.enabled : notifyPrefs.enabled
+      const soundOn = isManaged ? managedNotifications.sound : notifyPrefs.sound
+      const bellTitle = activePermission === 'denied' && notificationsOn
         ? message('notify.blocked')
-        : permission === 'default' && notificationsOn
+        : activePermission === 'default' && notificationsOn
           ? message('notify.permissionNeeded')
           : notificationsOn
             ? message('notify.disable')
@@ -2080,9 +3188,6 @@ window.__ModuleLoader__.load({
         openSession(sessionId)
       }
 
-      const sectionOpen = view.sectionCollapsed !== true
-      const rows = []
-
       const visibleGroups = model.groups
       const waitingNow = visibleGroups.reduce(
         (total, group) => total + group.sessions.filter((session) => session.mark === 'warning').length,
@@ -2092,10 +3197,16 @@ window.__ModuleLoader__.load({
         (total, group) => total + group.sessions.filter((session) => session.mark === 'ongoing').length,
         0,
       )
+      const failedNow = visibleGroups.reduce(
+        (total, group) => total + group.sessions.filter((session) => session.mark === 'error').length,
+        0,
+      )
       const finishedNow = visibleGroups.reduce(
         (total, group) => total + group.sessions.filter((session) => session.mark === 'done').length,
         0,
       )
+
+      const rows = []
 
       rows.push(h(
         'div',
@@ -2117,92 +3228,41 @@ window.__ModuleLoader__.load({
             'data-open': sectionOpen ? 'true' : 'false',
           }, chevronIcon()),
         ),
-        h(
-          'span',
-          { className: 'dsws-pinned-tools' },
-          h('button', {
-            type: 'button',
-            className: 'dsws-pinned-tool',
-            title: bellTitle,
-            'aria-label': bellTitle,
-            'aria-pressed': String(notificationsOn),
-            'data-on': notificationsOn ? 'true' : 'false',
-            'data-blocked': permission === 'denied' ? 'true' : 'false',
-            onClick: toggleNotifications,
-          }, bellIcon()),
-          h('button', {
-            type: 'button',
-            className: 'dsws-pinned-tool',
-            title: notifyPrefs.sound ? message('notify.soundOn') : message('notify.soundOff'),
-            'aria-label': notifyPrefs.sound ? message('notify.soundOn') : message('notify.soundOff'),
-            'aria-pressed': String(notifyPrefs.sound),
-            'data-on': notifyPrefs.sound ? 'true' : 'false',
-            onClick: toggleSound,
-          }, volumeIcon()),
-        ),
+        showTools
+          ? h(
+            'span',
+            { className: 'dsws-pinned-tools' },
+            h('button', {
+              type: 'button',
+              className: 'dsws-pinned-tool',
+              title: bellTitle,
+              'aria-label': bellTitle,
+              'aria-pressed': String(notificationsOn),
+              'data-on': notificationsOn ? 'true' : 'false',
+              'data-blocked': activePermission === 'denied' ? 'true' : 'false',
+              onClick: toggleNotifications,
+            }, bellIcon()),
+            h('button', {
+              type: 'button',
+              className: 'dsws-pinned-tool',
+              title: soundOn ? message('notify.soundOn') : message('notify.soundOff'),
+              'aria-label': soundOn ? message('notify.soundOn') : message('notify.soundOff'),
+              'aria-pressed': String(soundOn),
+              'data-on': soundOn ? 'true' : 'false',
+              onClick: toggleSound,
+            }, volumeIcon()),
+          )
+          : null,
       ))
 
-      if (notices.length > 0) {
-        rows.push(h(
-          'div',
-          {
-            key: 'notices',
-            className: 'dsws-pinned-notices',
-            role: 'status',
-            'aria-live': 'polite',
-          },
-          notices.map((notice) => {
-            const clickable = typeof notice.sessionId === 'string'
-            return h(
-              'div',
-              {
-                key: notice.id,
-                className: 'dsws-pinned-notice',
-                'data-kind': notice.kind,
-                role: clickable ? 'button' : undefined,
-                tabIndex: clickable ? 0 : undefined,
-                onClick: clickable
-                  ? () => { dismissNotice(notice.id); open(notice.sessionId) }
-                  : undefined,
-                onKeyDown: clickable
-                  ? (event) => {
-                    if (event.key !== 'Enter' && event.key !== ' ') return
-                    event.preventDefault()
-                    dismissNotice(notice.id)
-                    open(notice.sessionId)
-                  }
-                  : undefined,
-              },
-              h(
-                'span',
-                { className: 'dsws-pinned-notice-icon' },
-                notice.kind === 'test'
-                  ? bellIcon()
-                  : h('span', {
-                    className: 'dsws-pinned-dot',
-                    'data-state': notice.kind === 'waiting' ? 'warning' : 'done',
-                  }),
-              ),
-              h(
-                'span',
-                { className: 'dsws-pinned-notice-text' },
-                h('span', { className: 'dsws-pinned-notice-title' }, notice.title),
-                h('span', { className: 'dsws-pinned-notice-body' }, notice.body),
-              ),
-              h('button', {
-                type: 'button',
-                className: 'dsws-pinned-notice-close',
-                'aria-label': message('notify.dismiss'),
-                onClick: (event) => { event.stopPropagation(); dismissNotice(notice.id) },
-              }, '\u00d7'),
-            )
-          }),
-        ))
+      if (!isManaged && notices.length > 0) {
+        rows.push(h(NoticeList, { key: 'notices', notices, onDismiss: dismissNotice, onOpen: open }))
       }
 
       const statusSegments = []
       if (waitingNow > 0) statusSegments.push(['wait', message('activity.waiting', { n: waitingNow })])
       if (runningNow > 0) statusSegments.push(['run', message('activity.running', { n: runningNow })])
+      if (failedNow > 0) statusSegments.push(['error', message('activity.failed', { n: failedNow })])
       if (finishedNow > 0) statusSegments.push(['done', message('activity.done', { n: finishedNow })])
       if (statusSegments.length > 0) {
         rows.push(h(
@@ -2225,6 +3285,7 @@ window.__ModuleLoader__.load({
           const flags = []
           if (counts.waiting > 0) flags.push(['warning', counts.waiting, 'activity.waiting'])
           if (counts.running > 0) flags.push(['ongoing', counts.running, 'activity.running'])
+          if ((counts.error ?? 0) > 0) flags.push(['error', counts.error, 'activity.failed'])
           if (counts.done > 0) flags.push(['done', counts.done, 'activity.done'])
           const stateAria = flags.map(([, count, key]) => message(key, { n: count }))
           const groupRows = []
@@ -2265,6 +3326,9 @@ window.__ModuleLoader__.load({
           if (expanded) {
             for (const session of group.sessions) {
               const stateText = pinnedStateText(session)
+              const timeLabel = typeof session.updatedAt === 'number' && session.updatedAt > 0
+                ? relativeTime(session.updatedAt, clock)
+                : session.time
               groupRows.push(h(
                 'div',
                 {
@@ -2296,7 +3360,7 @@ window.__ModuleLoader__.load({
                     className: 'dsws-pinned-status',
                     'data-state': session.mark,
                   }, stateText),
-                session.time === '' ? null : h('span', { className: 'dsws-pinned-time' }, session.time),
+                timeLabel === '' ? null : h('span', { className: 'dsws-pinned-time' }, timeLabel),
                 h(
                   'button',
                   {
@@ -2358,12 +3422,18 @@ window.__ModuleLoader__.load({
     const EMPTY_SESSIONS = { byId: {} }
 
     /**
-     * The slot entry: publishes the stylesheet, the hidden activity
-     * description, the portal anchor, and the pinned section portal.
-     * @param props - standard selector hooks plus the injected management actions.
+     * The slot entry body: publishes the stylesheet, the hidden activity
+     * description, the portal anchor, and the sidebar rails + pinned section.
+     *
+     * Wrapped by {@link WorkspaceStatusHost} keyed on the presence of standard
+     * hooks so asynchronous provider activation (e.g. `ui-session-status`)
+     * never changes the hook call sequence within one React component instance.
+     *
+     * @param props - standard selector hooks, `wide` column flag, and injected actions.
      * @returns the style/anchor tree and, once attached, the portal.
      */
     function WorkspaceStatus({
+      wide,
       useWorkspaces,
       useSessions,
       useSessionStatus,
@@ -2371,41 +3441,201 @@ window.__ModuleLoader__.load({
       externalPinSession,
       externalUnpinSession,
       externalOpenSession,
+      externalMarkRead,
+      watchRef: externalWatchRef,
+      notifyStateRef: externalNotifyStateRef,
     }) {
+      const language = useDocumentLanguage()
+      const [prefs, updatePrefs] = usePrefs()
       const items = useStandard(useWorkspaces, (state) => state?.items, EMPTY_WORKSPACES)
       const archived = useStandard(useWorkspaces, (state) => state?.archivedSessionIds, EMPTY_WORKSPACES)
       const pinned = useStandard(useWorkspaces, (state) => state?.pinnedSessionIds, EMPTY_WORKSPACES)
       const byId = useStandard(useSessions, (state) => state?.byId, EMPTY_SESSIONS)
-      const currentId = useStandard(useSessions, (state) => state?.current, undefined)
+      const projectionsBySession = useStandard(useSessions, (state) => state?.projectionsBySession, undefined)
+      const explicitCurrentId = useStandard(useSessions, (state) => state?.current, undefined)
       /*
-       * DSH 0.2 published one status snapshot; DSH 0.3 replaced it with the
-       * Session summary bits plus a pending-interaction map. Prefer the old
-       * snapshot when it exists, otherwise fold the new feeds into its shape.
+       * DSH 0.2 and DSH 0.3 (`@deepseek-ai/dsh-client-ui-session-status`)
+       * provide `useSessionStatus`. Fall back to deriving a status map from
+       * `byId` + `useSessionPendingInteraction` only when `useSessionStatus`
+       * is absent.
        */
-      const legacyStatuses = useStandard(useSessionStatus, (state) => state, undefined)
+      const liveStatuses = useStandard(useSessionStatus, (state) => state, undefined)
       const pendingInteractions = useStandard(useSessionPendingInteraction, (state) => state, undefined)
       const derivedStatuses = React.useMemo(
         () => deriveStatusMap(byId, pendingInteractions),
         [byId, pendingInteractions],
       )
-      const statuses = legacyStatuses === null || legacyStatuses === undefined
+      const statuses = liveStatuses === null || liveStatuses === undefined
         ? derivedStatuses
-        : legacyStatuses
+        : liveStatuses
 
-      const watchRef = React.useRef(undefined)
+      const localWatchRef = React.useRef(undefined)
+      const watchRef = externalWatchRef ?? localWatchRef
       if (watchRef.current === undefined) {
         watchRef.current = { running: new Set(), stoppedAt: new Map() }
       }
 
-      const activity = React.useMemo(
-        // The window is measured at render time, the same way the browser reads
-        // its own clock: no timer, because any feed change re-renders anyway.
-        // Advancing the watch is idempotent, so a repeated render costs nothing.
-        () => deriveActivity(items, byId, statuses, archived, Date.now(), watchRef.current),
-        [items, byId, statuses, archived, watchRef],
-      )
+      const localNotifyStateRef = React.useRef(undefined)
+      const notifyStateRef = externalNotifyStateRef ?? localNotifyStateRef
+      if (notifyStateRef.current === undefined) {
+        notifyStateRef.current = new Map()
+      }
 
-      const branches = React.useMemo(() => branchRows(byId), [byId])
+      const [permission, setPermission] = React.useState(readNotificationPermission)
+      const askedPermissionRef = React.useRef(false)
+      const [notices, setNotices] = React.useState([])
+      const noticeTimers = React.useRef(new Map())
+      const [dismissedRecent, setDismissedRecent] = React.useState(() => new Set())
+      const [expiryTick, setExpiryTick] = React.useState(0)
+      const now = Date.now()
+      const recentWindowMs = prefs.recentWindowMs ?? FINISHED_WINDOW_MS
+
+      const openSession = typeof externalOpenSession === 'function' ? externalOpenSession : noop
+      const pinSession = typeof externalPinSession === 'function' ? externalPinSession : noopAsync
+      const unpinSession = typeof externalUnpinSession === 'function' ? externalUnpinSession : noopAsync
+
+      const dismissNotice = (id) => {
+        const timer = noticeTimers.current.get(id)
+        if (timer !== undefined) {
+          clearTimeout(timer)
+          noticeTimers.current.delete(id)
+        }
+        setNotices((previous) => previous.filter((notice) => notice.id !== id))
+      }
+
+      const pushNotice = (notice) => {
+        const id = `${notice.sessionId ?? 'notice'}:${Date.now()}:${Math.random().toString(36).slice(2, 6)}`
+        setNotices((previous) => {
+          const evicted = previous.slice(0, Math.max(0, previous.length - 2))
+          for (const old of evicted) {
+            const oldTimer = noticeTimers.current.get(old.id)
+            if (oldTimer !== undefined) {
+              clearTimeout(oldTimer)
+              noticeTimers.current.delete(old.id)
+            }
+          }
+          return [...previous.slice(-2), { ...notice, id }]
+        })
+        if (typeof setTimeout === 'function') {
+          const timer = setTimeout(() => {
+            noticeTimers.current.delete(id)
+            setNotices((previous) => previous.filter((entry) => entry.id !== id))
+          }, 8000)
+          noticeTimers.current.set(id, timer)
+        }
+      }
+
+      React.useEffect(() => () => {
+        for (const timer of noticeTimers.current.values()) clearTimeout(timer)
+        noticeTimers.current.clear()
+      }, [])
+
+      React.useEffect(() => {
+        setPermission(readNotificationPermission())
+      }, [])
+
+      const sendTestNotification = (scope = prefs.notifyScope, osAllowed = readNotificationPermission() === 'granted') => {
+        const api = typeof Notification === 'undefined' ? NOTIFICATION_API : Notification
+        const title = message(scope === 'all' ? 'notify.enabled.allTitle' : 'notify.enabled.title')
+        const body = message(scope === 'all' ? 'notify.enabled.allBody' : 'notify.enabled.body')
+        pushNotice({ kind: 'test', title, body })
+        if (api !== undefined && osAllowed) {
+          try {
+            new api(title, { body, tag: 'dsws:enabled' })
+          } catch {
+            // Permission may be denied between the check and the constructor.
+          }
+        }
+      }
+
+      const toggleNotifications = () => {
+        const api = typeof Notification === 'undefined' ? NOTIFICATION_API : Notification
+        const livePermission = readNotificationPermission()
+        if (livePermission !== permission) setPermission(livePermission)
+        const currentlyOn = prefs.notifyScope !== 'off'
+        const shouldPrompt = api !== undefined
+          && livePermission === 'default'
+          && (!currentlyOn || !askedPermissionRef.current)
+        if (shouldPrompt) {
+          askedPermissionRef.current = true
+          Promise.resolve(api.requestPermission())
+            .then((result) => {
+              setPermission(result)
+              const next = updatePrefs((prev) => ({
+                ...prev,
+                notifyScope: prev.notifyScope === 'off' ? 'all' : prev.notifyScope,
+              }))
+              sendTestNotification(next.notifyScope, result === 'granted')
+            })
+            .catch(() => {
+              const next = updatePrefs((prev) => ({
+                ...prev,
+                notifyScope: prev.notifyScope === 'off' ? 'all' : prev.notifyScope,
+              }))
+              sendTestNotification(next.notifyScope, false)
+            })
+          return
+        }
+        const nextScope = currentlyOn ? 'off' : 'all'
+        updatePrefs({ notifyScope: nextScope })
+        if (nextScope !== 'off') sendTestNotification(nextScope, livePermission === 'granted')
+      }
+
+      const cycleScope = () => {
+        updatePrefs((prev) => ({
+          ...prev,
+          notifyScope: prev.notifyScope === 'pinned' ? 'all' : 'pinned',
+        }))
+      }
+
+      const toggleSound = () => {
+        const next = updatePrefs((prev) => ({ ...prev, notifySound: !prev.notifySound }))
+        if (next.notifySound) playChime()
+      }
+
+      const markRead = (sessionId) => {
+        setDismissedRecent((previous) => {
+          const next = new Set(previous)
+          next.add(sessionId)
+          return next
+        })
+        if (typeof externalMarkRead === 'function') {
+          return Promise.resolve().then(() => externalMarkRead(sessionId)).catch(() => {})
+        }
+        return Promise.resolve()
+      }
+
+      const { activity, nextWatch } = React.useMemo(() => {
+        // Compute against a shallow copy so render stays pure under StrictMode
+        // and concurrent aborted renders; commit the next watch in an effect.
+        const working = {
+          running: new Set(watchRef.current.running),
+          stoppedAt: new Map(watchRef.current.stoppedAt),
+        }
+        const derived = deriveActivity(items, byId, statuses, archived, now, working, projectionsBySession, recentWindowMs)
+        return { activity: derived, nextWatch: working }
+      }, [items, byId, statuses, archived, projectionsBySession, recentWindowMs, expiryTick, language])
+
+      React.useEffect(() => {
+        watchRef.current = nextWatch
+      }, [watchRef, nextWatch])
+
+      // Clear local dismissal if a dismissed session starts running again or is no longer unread.
+      React.useEffect(() => {
+        if (dismissedRecent.size === 0) return
+        let changed = false
+        const next = new Set(dismissedRecent)
+        for (const id of dismissedRecent) {
+          const status = statuses?.get?.(id)
+          if (status?.running === true || status?.completionUnread !== true) {
+            next.delete(id)
+            changed = true
+          }
+        }
+        if (changed) setDismissedRecent(next)
+      }, [statuses, dismissedRecent])
+
+      const branches = React.useMemo(() => branchRows(byId), [byId, language])
 
       // The park/Later feature is gone; drop its old browser-local marks so a
       // deferred note does not linger in storage with no UI to clear it.
@@ -2418,51 +3648,174 @@ window.__ModuleLoader__.load({
         }
       }, [])
 
-      // The glyph and indent are CSS; the parent's name has to be written onto
-      // the shipped row, once at render and once after the list commits.
+      // Sync fork tooltips and multi-session workspace folder badges onto the
+      // shipped rows; observe the workspace region so expanding a collapsed
+      // group or clicking "Show more" populates newly mounted rows too.
       React.useEffect(() => {
         if (typeof document === 'undefined') return undefined
+        let raf = 0
         const apply = () => {
+          raf = 0
           syncBranchTitles(document, branches)
+          syncWorkspaceBadges(document, activity.groupSummaries, prefs.showFolderBadges)
+        }
+        const schedule = () => {
+          if (raf !== 0) return
+          if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+            raf = window.requestAnimationFrame(apply)
+          } else {
+            apply()
+          }
         }
         apply()
-        if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') return undefined
-        const raf = window.requestAnimationFrame(apply)
-        return () => {
-          window.cancelAnimationFrame(raf)
+        schedule()
+        let observer = null
+        if ((branches.size > 0 || (prefs.showFolderBadges && activity.marked > 0))
+          && typeof MutationObserver === 'function') {
+          const target = document.querySelector(REGION_SELECTOR) ?? document.body
+          if (target !== null && target !== undefined) {
+            observer = new MutationObserver(schedule)
+            observer.observe(target, { childList: true, subtree: true })
+          }
         }
-      }, [branches])
+        return () => {
+          if (raf !== 0 && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+            window.cancelAnimationFrame(raf)
+          }
+          if (observer !== null) observer.disconnect()
+        }
+      }, [branches, activity.groupSummaries, activity.marked, prefs.showFolderBadges])
+
+      // Clear any branch tooltip & folder badge attributes we added on unmount.
+      React.useEffect(() => () => {
+        if (typeof document !== 'undefined') {
+          syncBranchTitles(document, new Map())
+          syncWorkspaceBadges(document, new Map(), false)
+        }
+      }, [])
+
+      const currentId = React.useMemo(
+        () => currentRowSessionId(byId, explicitCurrentId),
+        [byId, explicitCurrentId],
+      )
+
+      const notificationSessions = React.useMemo(
+        () => buildNotificationSessions(items, byId, statuses, archived, pinned, currentId, projectionsBySession),
+        [items, byId, statuses, archived, pinned, currentId, projectionsBySession, language],
+      )
+
+      // Deliver status-transition notifications across all or pinned conversations
+      // per user preferences. The diff map always advances over every conversation
+      // so enabling or widening scope never replays old events.
+      React.useEffect(() => {
+        const { events, next } = notificationEvents(notifyStateRef.current, notificationSessions)
+        notifyStateRef.current = next
+        const matched = filterNotificationEvents(events, prefs)
+        if (matched.length === 0) return
+        const api = typeof Notification === 'undefined' ? NOTIFICATION_API : Notification
+        const livePermission = readNotificationPermission()
+        if (livePermission !== permission) setPermission(livePermission)
+        const focused = typeof document !== 'undefined' && typeof document.hasFocus === 'function'
+          ? document.hasFocus()
+          : true
+        let delivered = false
+        for (const event of matched) {
+          const session = event.session
+          if (session.current === true && focused) continue
+          const content = notificationContent(event)
+          const noticeKind = event.type === 'waiting'
+            ? 'waiting'
+            : session.completionFailed === true
+              ? 'failed'
+              : 'finished'
+          pushNotice({
+            sessionId: session.id,
+            kind: noticeKind,
+            title: content.title,
+            body: content.body,
+          })
+          delivered = true
+          if (!focused && api !== undefined && livePermission === 'granted') {
+            try {
+              const notification = new api(content.title, {
+                body: content.body,
+                tag: content.tag,
+              })
+              notification.onclick = () => {
+                try { window.focus() } catch {}
+                openSession(session.id)
+                try { notification.close() } catch {}
+              }
+            } catch {
+              // A denied or unsupported constructor must not break the sidebar.
+            }
+          }
+        }
+        if (delivered && prefs.notifySound) playChime()
+      }, [
+        notificationSessions,
+        prefs.notifyScope,
+        prefs.notifyWaiting,
+        prefs.notifyFailed,
+        prefs.notifyFinished,
+        prefs.notifySound,
+        permission,
+        openSession,
+      ])
 
       const pinnedModel = React.useMemo(
-        () => buildPinnedView(pinned, items, byId, statuses, archived, Date.now(), currentId),
-        [pinned, items, byId, statuses, archived, currentId],
+        () => buildPinnedView(pinned, items, byId, statuses, archived, now, currentId, projectionsBySession),
+        [pinned, items, byId, statuses, archived, currentId, projectionsBySession, language],
       )
+      const liftedPinIds = prefs.showPinnedSection ? pinnedModel.ids : []
       const pendingModel = React.useMemo(
-        () => buildPendingView(items, byId, statuses, archived),
-        [items, byId, statuses, archived],
+        () => buildPendingView(items, byId, statuses, archived, currentId),
+        [items, byId, statuses, archived, currentId, language],
       )
       const activeModel = React.useMemo(
-        () => buildActiveView(items, byId, statuses, archived, pinned),
-        [items, byId, statuses, archived, pinned],
+        () => buildActiveView(items, byId, statuses, archived, liftedPinIds, currentId, projectionsBySession),
+        [items, byId, statuses, archived, liftedPinIds, currentId, projectionsBySession, language],
       )
       const recentModel = React.useMemo(
         () => buildRecentView(
-          items, byId, statuses, archived, pinned, watchRef.current, Date.now(),
+          items, byId, statuses, archived, liftedPinIds, nextWatch, now, currentId, projectionsBySession, recentWindowMs, dismissedRecent,
         ),
-        [items, byId, statuses, archived, pinned],
+        [items, byId, statuses, archived, liftedPinIds, nextWatch, currentId, projectionsBySession, recentWindowMs, dismissedRecent, expiryTick, language],
       )
 
+      // Schedule a single one-shot timer for the earliest expiry across
+      // folder finished marks and the Recently done rail, so stale finishes
+      // drop out cleanly even while no feed events arrive.
+      const nextExpiryAt = activity.nextExpiryAt === undefined
+        ? recentModel.nextExpiryAt
+        : recentModel.nextExpiryAt === undefined
+          ? activity.nextExpiryAt
+          : Math.min(activity.nextExpiryAt, recentModel.nextExpiryAt)
+
+      React.useEffect(() => {
+        if (nextExpiryAt === undefined || typeof setTimeout !== 'function') return undefined
+        const delay = Math.max(0, nextExpiryAt - Date.now()) + 50
+        const timer = setTimeout(() => setExpiryTick((count) => count + 1), delay)
+        return () => {
+          clearTimeout(timer)
+        }
+      }, [nextExpiryAt])
+
       const markerRef = React.useRef(null)
+      const attachedRef = React.useRef(null)
+      const wideRef = React.useRef(wide)
+      wideRef.current = wide
       const [portalHost, setPortalHost] = React.useState(undefined)
       React.useEffect(() => {
         // The shell may commit the sidebar region after this slot's subtree, so
         // keep looking for a few frames instead of giving up on the first pass.
-        let attached = attachPinnedHost(markerRef.current)
+        let attached = attachPinnedHost(markerRef.current, wideRef.current)
         let frame = 0
         let raf = 0
         const retry = () => {
-          attached = attachPinnedHost(markerRef.current)
+          attached = attachPinnedHost(markerRef.current, wideRef.current)
           if (attached !== null) {
+            attachedRef.current = attached
             setPortalHost(attached.host)
             return
           }
@@ -2476,20 +3829,25 @@ window.__ModuleLoader__.load({
             console.warn('dsh-workspace-status: sidebar region not found; the sidebar rail falls back to the footer slot')
           }
         }
-        if (attached !== null) setPortalHost(attached.host)
-        else if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') raf = window.requestAnimationFrame(retry)
+        if (attached !== null) {
+          attachedRef.current = attached
+          setPortalHost(attached.host)
+        } else if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+          raf = window.requestAnimationFrame(retry)
+        }
         return () => {
           if (raf !== 0) window.cancelAnimationFrame(raf)
           if (attached !== null) attached.dispose()
+          attachedRef.current = null
         }
       }, [])
 
+      React.useEffect(() => {
+        if (attachedRef.current !== null) attachedRef.current.sync(wide)
+      }, [wide])
 
-
-
-
-      const cssText = BASE_CSS + RAIL_CSS + PINNED_CSS + rowCss(activity) + branchCss(branches)
-        + (portalHost === undefined ? '' : hideCss(pinnedModel.ids))
+      const cssText = BASE_CSS + RAIL_CSS + PINNED_CSS + rowCss(activity, prefs.showFolderBadges) + branchCss(branches)
+        + (portalHost === undefined || !prefs.showPinnedSection ? '' : hideCss(pinnedModel.ids))
       const children = [h('style', { key: 'style', 'data-plugin-css': STYLE_ID }, cssText)]
 
       if (activity.marked > 0) {
@@ -2499,44 +3857,81 @@ window.__ModuleLoader__.load({
         key: 'anchor', ref: markerRef, className: 'dsws-anchor', 'aria-hidden': 'true',
       }))
 
+      const managedNotifications = {
+        enabled: prefs.notifyScope !== 'off',
+        sound: prefs.notifySound,
+        permission,
+        onToggleNotifications: toggleNotifications,
+        onToggleSound: toggleSound,
+      }
+
       const rail = []
-      const openSession = typeof externalOpenSession === 'function' ? externalOpenSession : noop
-      if (pendingModel.total > 0) {
+      if (portalHost !== undefined && prefs.showStatusBar) {
+        rail.push(h(StatusBar, {
+          key: 'topbar',
+          totals: activity.totals,
+          prefs,
+          permission,
+          onToggleNotifications: toggleNotifications,
+          onCycleScope: cycleScope,
+          onToggleSound: toggleSound,
+        }))
+      }
+      if (notices.length > 0) {
+        rail.push(h(NoticeList, {
+          key: 'notices',
+          notices,
+          onDismiss: dismissNotice,
+          onOpen: openSession,
+        }))
+      }
+      if (prefs.showPendingRail && pendingModel.total > 0) {
         rail.push(h(RailSection, {
           key: 'pending',
           kind: 'pending',
           model: pendingModel,
           openSession,
+          pinSession,
+          unpinSession,
+          pinnedIds: pinned,
         }))
       }
-      if (activeModel.total > 0) {
+      if (prefs.showActiveRail && activeModel.total > 0) {
         rail.push(h(RailSection, {
           key: 'active',
           kind: 'active',
           model: activeModel,
           openSession,
+          pinSession,
+          unpinSession,
+          pinnedIds: pinned,
         }))
       }
-      if (recentModel.total > 0) {
+      if (prefs.showRecentRail && recentModel.total > 0) {
         rail.push(h(RailSection, {
           key: 'recent',
           kind: 'recent',
           model: recentModel,
           openSession,
+          pinSession,
+          unpinSession,
+          markRead,
+          pinnedIds: pinned,
         }))
       }
-      if (pinnedModel.total > 0) {
+      if (prefs.showPinnedSection && pinnedModel.total > 0) {
         rail.push(h(PinnedSection, {
           key: 'pinned',
           model: pinnedModel,
           openSession,
-          unpinSession: typeof externalUnpinSession === 'function' ? externalUnpinSession : noopAsync,
+          unpinSession,
+          managedNotifications,
+          showTools: !(portalHost !== undefined && prefs.showStatusBar),
         }))
       }
       if (rail.length > 0) {
-        // One portal carries all rails in order: pending attention, active
-        // work, recent finishes, then the pinned set. They never fight over the
-        // same host container.
+        // One portal carries the status bar, notices, and all rails in order:
+        // pending attention, active work, recent finishes, then pinned.
         const section = h(React.Fragment, null, rail)
         if (portalHost !== undefined) {
           children.push(ReactDOM.createPortal(section, portalHost, ENTRY_ID))
@@ -2556,13 +3951,268 @@ window.__ModuleLoader__.load({
     }
 
 
+    /**
+     * Stable slot entry wrapper: owns `watchRef` and `notifyStateRef` across
+     * hook-provider arrivals and keys {@link WorkspaceStatus} on which standard
+     * hook props are present, guaranteeing React's hook order never changes
+     * within an instance if a root provider activates or reloads asynchronously.
+     */
+    function WorkspaceStatusHost(props) {
+      const watchRef = React.useRef(undefined)
+      if (watchRef.current === undefined) {
+        watchRef.current = { running: new Set(), stoppedAt: new Map() }
+      }
+      const notifyStateRef = React.useRef(undefined)
+      if (notifyStateRef.current === undefined) {
+        notifyStateRef.current = new Map()
+      }
+      const hookKey = [
+        typeof props?.useWorkspaces === 'function' ? '1' : '0',
+        typeof props?.useSessions === 'function' ? '1' : '0',
+        typeof props?.useSessionStatus === 'function' ? '1' : '0',
+        typeof props?.useSessionPendingInteraction === 'function' ? '1' : '0',
+      ].join('')
+      return h(WorkspaceStatus, { ...props, key: hookKey, watchRef, notifyStateRef })
+    }
+
+    /** Native-styled switch control for the Settings card. */
+    function SettingsSwitch({ checked, label, onChange }) {
+      return h(
+        'button',
+        {
+          type: 'button',
+          role: 'switch',
+          className: 'dsws-settings-switch',
+          'aria-checked': String(checked === true),
+          'aria-label': label,
+          onClick: () => onChange(!checked),
+        },
+        h('span', { className: 'dsws-settings-switchthumb', 'aria-hidden': 'true' }),
+      )
+    }
+
+    /**
+     * Settings → General card for Workspace Status (`settings.general.group`).
+     * Shares the reactive preference store with the sidebar, so every toggle
+     * takes effect immediately without a reload.
+     */
+    function WorkspaceStatusSettings() {
+      useDocumentLanguage()
+      const [prefs, updatePrefs] = usePrefs()
+      const [permission, setPermission] = React.useState(readNotificationPermission)
+
+      const setNotifyScope = (scope) => {
+        updatePrefs({ notifyScope: scope })
+        const api = typeof Notification === 'undefined' ? NOTIFICATION_API : Notification
+        if (scope !== 'off' && api !== undefined && api.permission === 'default') {
+          Promise.resolve(api.requestPermission())
+            .then((result) => setPermission(result))
+            .catch(() => {})
+        }
+      }
+
+      const notifyActive = prefs.notifyScope !== 'off'
+      const scopeDesc = permission === 'denied' && notifyActive
+        ? `${message('settings.notifyScope.desc')} (${message('notify.blocked')})`
+        : message('settings.notifyScope.desc')
+
+      return h(
+        'div',
+        { className: 'dsws-settings-list' },
+        h('style', { 'data-plugin-css': 'dsh-workspace-status/settings.css' }, SETTINGS_CSS),
+        h(
+          'div',
+          { className: 'dsws-settings-row' },
+          h(
+            'div',
+            { className: 'dsws-settings-text' },
+            h('div', { className: 'dsws-settings-title' }, message('settings.notifyScope.title')),
+            h('div', { className: 'dsws-settings-desc' }, scopeDesc),
+          ),
+          h(
+            'div',
+            { className: 'dsws-settings-seg', role: 'radiogroup', 'aria-label': message('settings.notifyScope.title') },
+            ['all', 'pinned', 'off'].map((scope) => h(
+              'button',
+              {
+                key: scope,
+                type: 'button',
+                role: 'radio',
+                className: 'dsws-settings-segbtn',
+                'aria-checked': String(prefs.notifyScope === scope),
+                'data-active': prefs.notifyScope === scope ? 'true' : 'false',
+                onClick: () => setNotifyScope(scope),
+              },
+              message(`notify.scope.${scope}`),
+            )),
+          ),
+        ),
+        h(
+          'div',
+          { className: 'dsws-settings-row' },
+          h(
+            'div',
+            { className: 'dsws-settings-text' },
+            h('div', { className: 'dsws-settings-title' }, message('settings.notifyEvents.title')),
+            h('div', { className: 'dsws-settings-desc' }, message('settings.notifyEvents.desc')),
+          ),
+          h(
+            'div',
+            { className: 'dsws-settings-chips' },
+            [
+              ['notifyWaiting', 'settings.notifyEvents.waiting'],
+              ['notifyFailed', 'settings.notifyEvents.failed'],
+              ['notifyFinished', 'settings.notifyEvents.finished'],
+            ].map(([field, labelKey]) => h(
+              'button',
+              {
+                key: field,
+                type: 'button',
+                className: 'dsws-settings-chip',
+                disabled: !notifyActive,
+                'aria-pressed': String(prefs[field] === true),
+                'data-on': prefs[field] === true ? 'true' : 'false',
+                onClick: () => updatePrefs((prev) => ({ ...prev, [field]: !prev[field] })),
+              },
+              message(labelKey),
+            )),
+          ),
+        ),
+        h(
+          'div',
+          { className: 'dsws-settings-row' },
+          h(
+            'div',
+            { className: 'dsws-settings-text' },
+            h('div', { className: 'dsws-settings-title' }, message('settings.notifySound.title')),
+            h('div', { className: 'dsws-settings-desc' }, message('settings.notifySound.desc')),
+          ),
+          h(SettingsSwitch, {
+            checked: prefs.notifySound,
+            label: message('settings.notifySound.title'),
+            onChange: (next) => {
+              updatePrefs({ notifySound: next })
+              if (next) playChime()
+            },
+          }),
+        ),
+        h(
+          'div',
+          { className: 'dsws-settings-row' },
+          h(
+            'div',
+            { className: 'dsws-settings-text' },
+            h('div', { className: 'dsws-settings-title' }, message('settings.statusBar.title')),
+            h('div', { className: 'dsws-settings-desc' }, message('settings.statusBar.desc')),
+          ),
+          h(SettingsSwitch, {
+            checked: prefs.showStatusBar,
+            label: message('settings.statusBar.title'),
+            onChange: (next) => updatePrefs({ showStatusBar: next }),
+          }),
+        ),
+        h(
+          'div',
+          { className: 'dsws-settings-row' },
+          h(
+            'div',
+            { className: 'dsws-settings-text' },
+            h('div', { className: 'dsws-settings-title' }, message('settings.rails.title')),
+            h('div', { className: 'dsws-settings-desc' }, message('settings.rails.desc')),
+          ),
+          h(
+            'div',
+            { className: 'dsws-settings-chips' },
+            [
+              ['showPendingRail', 'pending.title'],
+              ['showActiveRail', 'active.title'],
+              ['showRecentRail', 'recent.title'],
+              ['showPinnedSection', 'pinned.title'],
+            ].map(([field, labelKey]) => h(
+              'button',
+              {
+                key: field,
+                type: 'button',
+                className: 'dsws-settings-chip',
+                'aria-pressed': String(prefs[field] === true),
+                'data-on': prefs[field] === true ? 'true' : 'false',
+                onClick: () => updatePrefs((prev) => ({ ...prev, [field]: !prev[field] })),
+              },
+              message(labelKey),
+            )),
+          ),
+        ),
+        h(
+          'div',
+          { className: 'dsws-settings-row' },
+          h(
+            'div',
+            { className: 'dsws-settings-text' },
+            h('div', { className: 'dsws-settings-title' }, message('settings.recentWindow.title')),
+            h('div', { className: 'dsws-settings-desc' }, message('settings.recentWindow.desc')),
+          ),
+          h(
+            'div',
+            { className: 'dsws-settings-seg', role: 'radiogroup', 'aria-label': message('settings.recentWindow.title') },
+            RECENT_WINDOW_OPTIONS.map((option) => h(
+              'button',
+              {
+                key: option.key,
+                type: 'button',
+                role: 'radio',
+                className: 'dsws-settings-segbtn',
+                'aria-checked': String(prefs.recentWindowMs === option.ms),
+                'data-active': prefs.recentWindowMs === option.ms ? 'true' : 'false',
+                onClick: () => updatePrefs({ recentWindowMs: option.ms }),
+              },
+              message(option.key),
+            )),
+          ),
+        ),
+        h(
+          'div',
+          { className: 'dsws-settings-row' },
+          h(
+            'div',
+            { className: 'dsws-settings-text' },
+            h('div', { className: 'dsws-settings-title' }, message('settings.folderBadges.title')),
+            h('div', { className: 'dsws-settings-desc' }, message('settings.folderBadges.desc')),
+          ),
+          h(SettingsSwitch, {
+            checked: prefs.showFolderBadges,
+            label: message('settings.folderBadges.title'),
+            onChange: (next) => updatePrefs({ showFolderBadges: next }),
+          }),
+        ),
+      )
+    }
+
+    /** Quiet, user-initiated suite star link: Settings → General only. */
+    function StarSuiteSetting() {
+      useDocumentLanguage()
+      return h(
+        'div',
+        { style: { padding: '16px 0' } },
+        h(
+          'a',
+          {
+            href: STAR_SUITE_URL,
+            target: '_blank',
+            rel: 'noopener noreferrer',
+            style: { fontSize: '14px', lineHeight: '20px', color: 'var(--dsw-alias-link)', textDecoration: 'none' },
+          },
+          '\u2605 ' + message('star.suite'),
+        ),
+      )
+    }
+
     return {
       name: 'workspace-status',
       inject: ['slots'],
       apply(ctx) {
-        // Services are read lazily: the Workspace and ui-workspace client
-        // halves may activate after this entry registers, and pin/open must
-        // still resolve once they exist.
+        // Services are read lazily: the Workspace, ui-workspace and
+        // uiSession.sessionStatus client halves may activate after this entry
+        // registers, and pin/unpin/open/mark-read must resolve once they exist.
         const service = (name) => {
           try {
             return ctx.get(name)
@@ -2577,10 +4227,14 @@ window.__ModuleLoader__.load({
             order: ENTRY_ORDER,
             inject: () => ({
               externalPinSession: (sessionId) => {
+                const uiWorkspace = service('uiWorkspace')
+                if (typeof uiWorkspace?.pinSession === 'function') return uiWorkspace.pinSession(sessionId)
                 const workspaces = service('workspaces')
                 return workspaces === undefined ? noopAsync() : workspaces.pinSession(sessionId)
               },
               externalUnpinSession: (sessionId) => {
+                const uiWorkspace = service('uiWorkspace')
+                if (typeof uiWorkspace?.unpinSession === 'function') return uiWorkspace.unpinSession(sessionId)
                 const workspaces = service('workspaces')
                 return workspaces === undefined ? noopAsync() : workspaces.unpinSession(sessionId)
               },
@@ -2588,27 +4242,20 @@ window.__ModuleLoader__.load({
                 const uiWorkspace = service('uiWorkspace')
                 if (uiWorkspace !== undefined) uiWorkspace.openSession(sessionId)
               },
+              externalMarkRead: (sessionId) => {
+                const statusService = service('uiSession.sessionStatus') ?? service('uiSession')?.sessionStatus
+                if (typeof statusService?.mark === 'function') return statusService.mark(sessionId, false)
+                return noopAsync()
+              },
             }),
           },
-          WorkspaceStatus,
+          WorkspaceStatusHost,
         ))
-    /** Quiet, user-initiated suite star link: Settings → General only. */
-    function StarSuiteSetting() {
-      return h(
-        'div',
-        { style: { padding: '16px 0', borderBottom: '0.5px solid var(--dsw-alias-border-l2)' } },
-        h(
-          'a',
-          {
-            href: STAR_SUITE_URL,
-            target: '_blank',
-            rel: 'noopener noreferrer',
-            style: { fontSize: '14px', lineHeight: '20px', color: 'var(--dsw-alias-link)', textDecoration: 'none' },
-          },
-          '\u2605 ' + message('star.suite'),
-        ),
-      )
-    }
+
+        ctx.slots.inject('settings.general.group', () => ctx.slots.register(
+          { name: 'settings.general.group', id: 'workspace-status', order: 55, label: () => message('settings.groupTitle') },
+          WorkspaceStatusSettings,
+        ))
 
         ctx.slots.inject('settings.general.item', () => ctx.slots.register(
           { name: 'settings.general.item', id: 'workspace-status-star', order: 60, label: () => message('star.suite') },
@@ -2617,15 +4264,27 @@ window.__ModuleLoader__.load({
       },
       /** Exposed for the package's own tests; the Loader ignores it. */
       __test: {
+        DICTIONARIES,
+        DEFAULT_PREFS,
+        RECENT_WINDOW_OPTIONS,
+        readPrefs,
+        writePrefs,
+        normalizePrefs,
         deriveActivity,
+        workspaceBreakdownTip,
+        syncWorkspaceBadges,
         rowCss,
         describe,
         quote,
         relativeTime,
+        currentRowSessionId,
+        isHiddenOrigin,
         buildPinnedView,
         buildPendingView,
         buildActiveView,
         buildRecentView,
+        buildNotificationSessions,
+        filterNotificationEvents,
         hideCss,
         branchRows,
         branchCss,
@@ -2638,11 +4297,19 @@ window.__ModuleLoader__.load({
         pinnedStateTitle,
         groupStateCounts,
         scrollsWithAncestor,
+        isSidebarCollapsed,
+        computeGridTemplateRows,
+        attachPinnedHost,
         notificationEvents,
         notificationContent,
         WorkspaceStatus,
+        WorkspaceStatusHost,
+        StatusBar,
+        NoticeList,
         RailSection,
         PinnedSection,
+        WorkspaceStatusSettings,
+        StarSuiteSetting,
         FINISHED_WINDOW_MS,
       },
     }

@@ -6,6 +6,70 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## 0.5.0 — 2026-12-28
+
+### Added
+
+- **All-conversation notifications**: notifications now cover every conversation
+  by default and can be scoped to **All**, **Pinned**, or **Off**, with
+  per-event triggers for **Needs attention**, **Fails**, and **Finishes**.
+  In-app notices render at the top of the sidebar portal even when nothing is
+  pinned.
+- **Always-available compact sidebar status bar**: a slim 28px bar above
+  **Workspaces** displays live per-state counts (or `All clear` when idle)
+  alongside one-click **All / Pinned** scope, bell, and sound controls.
+- **Rail quick actions**: hover or focus any row in **Waiting for you**,
+  **Active now**, or **Recently done** to **Pin / Unpin** directly; **Recently
+  done** rows also offer one-click **Dismiss / Mark as read** via
+  `uiSession.sessionStatus.mark(id, false)`.
+- **Native Settings → General card**: a **Workspace Status** group card
+  (`settings.general.group`) backed by a reactive preference store
+  (`dsh-workspace-status/prefs/v1`, migrating legacy `notifications/v1`) to
+  configure notification scope, triggers, chime, status bar visibility, which
+  rails to show, the **Recently done** window (`15m` / `1h` / `4h` / `24h`),
+  and workspace folder badges.
+- **Multi-session workspace folder badges & tooltips**: workspaces with 2+
+  active sessions display a tinted count micro-pill (`data-dsws-badge`) and a
+  localized breakdown tooltip on the folder row; single-session workspaces keep
+  the minimal dot/ring.
+- **Failed completion state (`completionFailed`)**: unread failed turns on DSH
+  0.3 render with `--dsw-alias-state-error-primary` across workspace folder
+  marks (`waiting > running > error > done`), **Recently done**, **Pinned**
+  rows/flags/status bar, and notification copy.
+
+### Fixed
+
+- **DSH 0.3 sidebar grid layout**: `attachPinnedHost` no longer freezes row 4
+  (`.regionArea`) to a stale pixel height from `getComputedStyle`; it preserves
+  `max-content` on DSH 0.3's scrolling grid (`minmax(0, 1fr)` on 0.2.2), uses
+  `minmax(<spacer>, max-content)` for row 3, and restores `gridTemplateRows` on
+  unmount.
+- **Collapsed sidebar & cold-collapsed launches**: rail visibility now reads
+  `SidebarRoot`'s `wide` prop and walks ancestors up to `.root` (`_collapsed`),
+  and defers `data-scroll` / grid placement until expanded so launching
+  collapsed no longer traps scroll or strands the host in the 4px gutter.
+- **React Rules-of-Hooks safety on async hook arrival**: added
+  `@deepseek-ai/dsh-client-ui-session-status` to `dsh.client.inject` and
+  wrapped `WorkspaceStatus` in a hook-presence-keyed `WorkspaceStatusHost` so
+  late root-hook providers never trigger a hook-order crash and slot abdication.
+- **DSH 0.3 `side` sessions, external subagents & selection lineage**:
+  excluded `origin: 'side'` from marks, rails, pinned, and branch rules;
+  included `projectionsBySession[parentId].values.subagentCatalog` external
+  subagents in running-agent detection; resolved `currentRowSessionId` by
+  walking up `subagent`/`side` parents across all four surfaces.
+- **Finish-time race, auto-expiry & live pinned timestamps**: recorded
+  `watch.stoppedAt` on any `running: true → false` transition (even if
+  `completionUnread` arrives on a later frame), kept render pure under
+  StrictMode, added a one-shot expiry timer for the **Recently done** window,
+  and added a 30s relative timestamp tick to `PinnedSection`.
+- **Notifications, fork markers, live locale & settings polish**: fixed the
+  bell toggle trapping users when OS permission stays `'default'`, avoided
+  stale closures on concurrent sound toggles, guarded `branchCss` `::before`
+  with `:not([class*="dropBefore"])`, synced fork tooltips on dynamically
+  expanded groups and cleared them on unmount, added live
+  `document.documentElement.lang` observation, synced `locale/*.json` parity,
+  and dropped inline `borderBottom` from `StarSuiteSetting`.
+
 ## 0.4.4 — 2026-12-13
 
 ### Changed
