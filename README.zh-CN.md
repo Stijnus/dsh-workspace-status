@@ -89,7 +89,7 @@ dsh plugin --profile web add dsh-workspace-status
 
 ## 要求
 
-- DeepSeek Harness `>=0.2.1-rc.2 <0.4.0-0`（0.4.3 起支持 DSH 0.3 的侧边栏数据源），Web 或桌面版。
+- DeepSeek Harness `>=0.4.0-rc.1 <0.5.0-0`，Web 或桌面版。
 - Node `>=22.18.0`（仅测试需要；无构建步骤）。
 - 不修改 Host 行为、不提供 Host 设置项、不向模型注册工具或提示词；置顶状态使用 Harness 原生工作区置顶集合，通知偏好与折叠状态保存在浏览器本地。
 

@@ -4243,7 +4243,7 @@ window.__ModuleLoader__.load({
                 if (uiWorkspace !== undefined) uiWorkspace.openSession(sessionId)
               },
               externalMarkRead: (sessionId) => {
-                const statusService = service('uiSession.sessionStatus') ?? service('uiSession')?.sessionStatus
+                const statusService = service('uiSession:sessionStatus') ?? service('uiSession')?.sessionStatus
                 if (typeof statusService?.mark === 'function') return statusService.mark(sessionId, false)
                 return noopAsync()
               },

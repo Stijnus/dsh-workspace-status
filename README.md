@@ -197,11 +197,10 @@ configure everything live without reloading:
 
 ## Install
 
-Requires Harness `>=0.2.1-rc.2 <0.4.0-0` on the Web and Desktop clients. The DSH
-0.3 sidebar feeds are supported from `0.4.3`; older 0.2.x layouts keep their
-capped pinned scroller. Node `>=22.18.0` is needed for the build-free package and
-its tests. There are no host services, no plugin settings and no model-visible
-tools or prompt changes; pins are the shipped Workspace registry pin set.
+Requires Harness `>=0.4.0-rc.1 <0.5.0-0` on the Web and Desktop clients. Node
+`>=22.18.0` is needed for the build-free package and its tests. There are no
+host services, no plugin settings and no model-visible tools or prompt changes;
+pins are the shipped Workspace registry pin set.
 
 ```sh
 dsh plugin --profile <profile> add dsh-workspace-status

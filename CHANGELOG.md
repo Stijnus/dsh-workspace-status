@@ -6,6 +6,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## 0.5.1 — 2026-12-29
+
+### Fixed
+
+- Support DeepSeek Harness 0.4.0-rc.1: `engines.dsh` now accepts
+  `>=0.4.0-rc.1 <0.5.0-0`, and the client reads session status from the
+  colon-form `uiSession:sessionStatus` service key.
+
 ## 0.5.0 — 2026-12-28
 
 ### Added
