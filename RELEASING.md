@@ -1,9 +1,22 @@
 # Releasing
 
-Releases start by pushing a `v*` tag; `.github/workflows/release.yml` tests the
-commit and publishes it to npm with a provenance attestation. The workflow does
-not create the GitHub release or update the market index — finish the checklist
-below after npm confirms the version.
+> **Shared release pipeline (current).** `.github/workflows/release.yml` is a
+> thin caller of the reusable workflow in
+> [`Stijnus/dsh-plugin-workflows`](https://github.com/Stijnus/dsh-plugin-workflows).
+> A `v*` tag validates the tag, installs, typechecks/builds/tests, publishes to
+> npm with provenance, creates the GitHub Release with the exact npm tarball and
+> SHA-256, records the publish time in `market-index.json` (this repository and
+> the suite index) and purges jsDelivr. **The market-index update is automatic**
+> — no manual edit or commit is needed after npm confirms the version.
+> `workflow_dispatch` is a dry run; set `sync_index=true` to refresh the indexes
+> for an already published version. Trusted-publishing setup and the release
+> steps below remain valid unless they mention a separate `github-release.yml`
+> or a manual market-index update.
+
+Releases start by pushing a `v*` tag; the shared release workflow tests the
+commit, publishes it to npm with a provenance attestation, creates the GitHub
+Release with the verified npm tarball and checksum, and records the publish
+time in the market indexes.
 
 ## Trusted publishing
 
@@ -36,14 +49,13 @@ carries a SLSA provenance attestation (`https://slsa.dev/provenance/v1`).
 2. Run `npm test` and `npm pack --dry-run`.
 3. Commit, then tag and push: `git tag v<version> && git push origin v<version>`.
 4. Wait for the release workflow to verify the published version.
-5. Update `market-index.json` with the published version and its registry
-   `publishTimestamp`, then push it. A push that touches the index runs
-   `purge-market-index` in `dsh-composer-predictions`, which clears the jsDelivr
-   copy; the release workflow purges both index URLs as a backstop. Raw GitHub
-   has no purge API, so a client that reads the index over `raw.githubusercontent.com`
-   still waits out its five-minute cache.
-6. Create the GitHub release for the tag:
-   `gh release create v<version> --title "<version> — <summary>" --notes-file <file>`.
+5. The workflow records the version and exact npm `publishTimestamp` in this
+   repository's `market-index.json` and the suite index, then purges the jsDelivr
+   copies. No manual index or GitHub Release step is needed; raw GitHub has no
+   purge API, so a client reading over `raw.githubusercontent.com` may still
+   wait out its short cache.
+6. The workflow creates the GitHub Release with generated notes, the npm
+   tarball and its `.sha256`.
 7. Install the registry build over the dev copy when done:
    `dsh plugin --profile desktop add dsh-workspace-status@<version>`.
 
