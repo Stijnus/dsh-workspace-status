@@ -62,6 +62,11 @@ window.__ModuleLoader__.load({
     /** Quiet, user-initiated suite star link. */
     const STAR_SUITE_URL = 'https://github.com/Stijnus?tab=repositories&q=dsh'
 
+    /** npm package name, version route and repository for the My Plugins card. */
+    const PACKAGE_NAME = 'dsh-workspace-status'
+    const VERSION_ENDPOINT = '/workspace-status/version'
+    const VERSION_RAIL_SELECTOR = `[data-plugin-detail="${PACKAGE_NAME}"] [data-package-info]`
+
     /** Additive seat beside Settings at the sidebar foot. */
     const SLOT = 'sidebar.footer.action'
     /** Stable list id; reusing it would shadow this entry rather than add one. */
@@ -370,6 +375,26 @@ window.__ModuleLoader__.load({
         'settings.folderBadges.title': 'Workspace folder badges',
         'settings.folderBadges.desc': 'Show multi-session counts and status tooltips on workspace folder rows.',
         'star.suite': 'Star the suite',
+        'summary': 'Sidebar status marks, rails, notifications, and version status.',
+        'versionTitle': 'Version information',
+        'versionRailTitle': 'Latest release',
+        'versionCheck': 'Check again',
+        'versionChecking': 'Checking…',
+        'versionUpToDate': 'Up to date',
+        'versionAvailable': 'Update available: {version}',
+        'versionAhead': 'Ahead of npm',
+        'versionAheadDetail': 'This local copy ({current}) is newer than the latest release ({latest}).',
+        'versionUnpublished': 'Not published on npm',
+        'versionUnpublishedDetail': 'There is no release to compare with this build.',
+        'versionUnreachable': 'Couldn’t check for updates',
+        'versionUnreachableDetail': 'The npm registry could not be reached. Try again later.',
+        'versionUnknown': 'Couldn’t compare versions',
+        'versionUnknownDetail': 'Installed {current}, latest {latest}.',
+        'versionLastChecked': 'Last checked at {time}',
+        'versionCurrent': 'Current version',
+        'versionLatest': 'Latest version',
+        'versionRelease': 'View release',
+        'versionLinkedNote': 'This copy is linked from a local folder. Update its git checkout to pick up a new release.',
       },
       zh: {
         'activity.summary': '工作区状态：{clauses} — {names}',
@@ -467,6 +492,26 @@ window.__ModuleLoader__.load({
         'settings.folderBadges.title': '工作区文件夹计数徽标',
         'settings.folderBadges.desc': '当工作区有多个活跃会话时，在文件夹行显示计数与悬停摘要。',
         'star.suite': '为插件套件点星',
+        'summary': '侧边栏状态标记、快捷区、通知与版本状态。',
+        'versionTitle': '版本信息',
+        'versionRailTitle': '最新发布',
+        'versionCheck': '重新检查',
+        'versionChecking': '正在检查…',
+        'versionUpToDate': '已是最新版本',
+        'versionAvailable': '有新版本：{version}',
+        'versionAhead': '领先于 npm 版本',
+        'versionAheadDetail': '本地副本（{current}）比最新发布版本（{latest}）更新。',
+        'versionUnpublished': '尚未发布到 npm',
+        'versionUnpublishedDetail': '没有可与此构建比较的发布版本。',
+        'versionUnreachable': '无法检查更新',
+        'versionUnreachableDetail': '无法连接 npm registry，请稍后重试。',
+        'versionUnknown': '无法比较版本',
+        'versionUnknownDetail': '已安装 {current}，最新 {latest}。',
+        'versionLastChecked': '上次检查于 {time}',
+        'versionCurrent': '当前版本',
+        'versionLatest': '最新版本',
+        'versionRelease': '查看发布',
+        'versionLinkedNote': '此副本从本地文件夹链接。请更新其 git 检出以获取新版本。',
       },
     }
 
@@ -2266,6 +2311,220 @@ window.__ModuleLoader__.load({
       'outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));',
       'outline-offset:1px}',
     ].join('')
+
+    /** CSS for the version card on the plugin page's right-hand rail. */
+    const VERSION_CSS = [
+      '.dsws-version{display:flex;flex-direction:column;gap:12px;min-width:0;max-width:720px;margin-top:24px;padding-top:20px;border-top:.5px solid var(--dsw-alias-border-l2)}',
+      '.dsws-version__head{display:flex;align-items:center;justify-content:space-between;gap:12px}',
+      '.dsws-version__title{margin:0;font-size:13px;font-weight:600;line-height:20px;color:var(--dsw-alias-label-primary)}',
+      '.dsws-version__check{display:inline-flex;align-items:center;gap:6px;flex:0 0 auto;padding:4px 8px;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;line-height:18px;cursor:pointer}',
+      '.dsws-version__check:disabled{opacity:.5;cursor:default}',
+      '.dsws-version__check:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}',
+      '.dsws-version__panel{display:flex;align-items:center;gap:12px;padding:12px 14px;border:.5px solid var(--dsw-alias-border-l2);border-radius:12px;background:var(--dsw-alias-bg-layer-2)}',
+      '.dsws-version__glyph{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:28px;height:28px;border-radius:50%;background:color-mix(in srgb,var(--dsw-alias-state-success-primary) 14%,transparent);color:var(--dsw-alias-state-success-primary)}',
+      '.dsws-version__glyph[data-tone="info"]{background:color-mix(in srgb,var(--dsw-alias-brand-primary) 14%,transparent);color:var(--dsw-alias-brand-primary)}',
+      '.dsws-version__glyph[data-tone="warn"]{background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 16%,transparent);color:var(--dsw-alias-state-warn-primary)}',
+      '.dsws-version__glyph[data-tone="error"]{background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 14%,transparent);color:var(--dsw-alias-state-error-primary)}',
+      '.dsws-version__text{display:grid;gap:2px;min-width:0}',
+      '.dsws-version__status{font-size:13px;font-weight:500;line-height:20px;color:var(--dsw-alias-label-primary)}',
+      '.dsws-version__sub{font-size:11px;line-height:16px;color:var(--dsw-alias-label-secondary)}',
+      '.dsws-version__facts{display:flex;flex-wrap:wrap;gap:12px 40px;margin:0}',
+      '.dsws-version__fact{display:grid;gap:2px}',
+      '.dsws-version__fact dt{font-size:11px;line-height:16px;color:var(--dsw-alias-label-secondary)}',
+      '.dsws-version__fact dd{margin:0;font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary);font-variant-numeric:tabular-nums}',
+      '.dsws-version__footer{display:grid;gap:6px}',
+      '.dsws-version__link{justify-self:start;font-size:12px;line-height:18px;color:var(--dsw-alias-brand-primary);text-decoration:none}',
+      '.dsws-version__note{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}',
+      '.dsws-version__spinner{box-sizing:border-box;width:14px;height:14px;border:2px solid var(--dsw-alias-state-idle-primary,var(--dsw-alias-border-l2));border-top-color:var(--dsw-alias-label-primary);border-radius:50%;animation:dsws-version-spin .8s linear infinite}',
+      '@keyframes dsws-version-spin{to{transform:rotate(360deg)}}',
+      '@media (hover:hover){.dsws-version__check:hover:not(:disabled){background:var(--dsw-alias-bg-layer-2)}.dsws-version__link:hover{text-decoration:underline}}',
+      '@media (prefers-reduced-motion:reduce){.dsws-version__spinner{animation:none}}',
+      '.dsws-version--rail{max-width:none;margin-top:0;padding-top:0;border-top:0;gap:10px}',
+    ].join('')
+
+    function pad2(value) {
+      return String(value).padStart(2, '0')
+    }
+
+    /** Local wall-clock time of a check, as 24-hour HH:MM. */
+    function formatCheckedAt(milliseconds) {
+      const date = new Date(milliseconds)
+      return `${pad2(date.getHours())}:${pad2(date.getMinutes())}`
+    }
+
+    /** Inline refresh glyph; built when rendered so the module factory never calls h at load time. */
+    function RefreshGlyph() {
+      return h('svg', { viewBox: '0 0 16 16', width: 13, height: 13, fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true' },
+        h('path', { d: 'M13 8a5 5 0 1 1-1.5-3.6' }),
+        h('path', { d: 'M13.4 2.8v3h-3' }),
+      )
+    }
+
+    const VERSION_GLYPH_PATHS = {
+      ok: [['path', { key: 'check', d: 'M3.2 8.4l3 3 6.6-6.8' }]],
+      info: [
+        ['path', { key: 'shaft', d: 'M8 2.6v8.2' }],
+        ['path', { key: 'head', d: 'M4.8 7.6L8 10.8l3.2-3.2' }],
+        ['path', { key: 'base', d: 'M3 13.4h10' }],
+      ],
+      warn: [
+        ['path', { key: 'triangle', d: 'M8 2.4l6 10.4H2z' }],
+        ['path', { key: 'mark', d: 'M8 6.2v3.4' }],
+        ['circle', { key: 'dot', cx: 8, cy: 11.6, r: 0.6, fill: 'currentColor', stroke: 'none' }],
+      ],
+      error: [
+        ['circle', { key: 'circle', cx: 8, cy: 8, r: 5.6 }],
+        ['path', { key: 'x1', d: 'M5.8 5.8l4.4 4.4' }],
+        ['path', { key: 'x2', d: 'M10.2 5.8l-4.4 4.4' }],
+      ],
+    }
+
+    function VersionGlyph({ tone }) {
+      const paths = VERSION_GLYPH_PATHS[tone] ?? VERSION_GLYPH_PATHS.warn
+      return h('span', { className: 'dsws-version__glyph', 'data-tone': tone, 'aria-hidden': 'true' },
+        h('svg', { viewBox: '0 0 16 16', width: 14, height: 14, fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round' },
+          ...paths.map(([type, props]) => h(type, props))),
+      )
+    }
+
+    /**
+     * Version information on the bundle's Plugins page. The Host asks npm for
+     * the latest release; this card compares it with the running package and
+     * lets the user ask again. A linked local copy is never replaced here.
+     */
+    function VersionInformation({ variant }) {
+      useDocumentLanguage()
+      const rail = variant === 'rail'
+      const [result, setResult] = React.useState(null)
+      const [failed, setFailed] = React.useState(false)
+      const [busy, setBusy] = React.useState(true)
+      const sequence = React.useRef(0)
+
+      async function load(refresh) {
+        const current = ++sequence.current
+        setBusy(true)
+        setFailed(false)
+        try {
+          const response = await fetch(VERSION_ENDPOINT + (refresh ? '?refresh=1' : ''), { headers: { accept: 'application/json' } })
+          if (!response.ok) throw new Error(`HTTP ${response.status}`)
+          const value = await response.json()
+          if (current !== sequence.current) return
+          setResult(value)
+        } catch {
+          if (current !== sequence.current) return
+          setFailed(true)
+        } finally {
+          if (current === sequence.current) setBusy(false)
+        }
+      }
+
+      React.useEffect(() => {
+        void load(false)
+        return () => { sequence.current += 1 }
+      }, [])
+
+      let tone = 'ok'
+      let title = message('versionChecking')
+      let sub = null
+      const checkedAt = result !== null && typeof result === 'object' && Number.isFinite(result.checkedAt)
+        ? formatCheckedAt(result.checkedAt)
+        : null
+      if (failed) {
+        tone = 'error'
+        title = message('versionUnreachable')
+        sub = message('versionUnreachableDetail')
+      } else if (result !== null && typeof result === 'object') {
+        if (result.status === 'update-available') {
+          tone = 'info'
+          title = message('versionAvailable', { version: result.latest })
+          sub = checkedAt === null ? null : message('versionLastChecked', { time: checkedAt })
+        } else if (result.status === 'ahead') {
+          tone = 'info'
+          title = message('versionAhead')
+          sub = message('versionAheadDetail', { current: result.current, latest: result.latest })
+        } else if (result.status === 'unpublished') {
+          tone = 'warn'
+          title = message('versionUnpublished')
+          sub = message('versionUnpublishedDetail')
+        } else if (result.status === 'unknown') {
+          tone = 'warn'
+          title = message('versionUnknown')
+          sub = message('versionUnknownDetail', { current: result.current, latest: result.latest })
+        } else if (result.status === 'unreachable') {
+          tone = 'error'
+          title = message('versionUnreachable')
+          sub = message('versionUnreachableDetail')
+        } else {
+          title = message('versionUpToDate')
+          sub = checkedAt === null ? null : message('versionLastChecked', { time: checkedAt })
+        }
+      }
+
+      const facts = result !== null && typeof result === 'object'
+        && (rail ? typeof result.latest === 'string' : typeof result.current === 'string')
+        ? h('dl', { className: 'dsws-version__facts' },
+          rail ? null : h('div', { className: 'dsws-version__fact' }, h('dt', null, message('versionCurrent')), h('dd', null, result.current)),
+          typeof result.latest === 'string'
+            ? h('div', { className: 'dsws-version__fact' }, h('dt', null, message('versionLatest')), h('dd', null, result.latest))
+            : null,
+          )
+        : null
+      const footer = result !== null && typeof result === 'object' && result.status === 'update-available'
+        ? h('div', { className: 'dsws-version__footer' },
+          typeof result.releaseUrl === 'string'
+            ? h('a', { className: 'dsws-version__link', href: result.releaseUrl, target: '_blank', rel: 'noopener noreferrer' }, message('versionRelease'))
+            : null,
+          h('p', { className: 'dsws-version__note' }, message('versionLinkedNote')),
+          )
+        : null
+
+      return h('div', {
+        className: rail ? 'dsws-version dsws-version--rail' : 'dsws-version',
+        'data-plugin-version-check': busy && result === null ? 'checking' : failed ? 'error' : (result?.status ?? 'unknown'),
+      },
+        h('style', null, VERSION_CSS),
+        h('div', { className: 'dsws-version__head' },
+          h('h4', { className: 'dsws-version__title' }, message(rail ? 'versionRailTitle' : 'versionTitle')),
+          h('button', { type: 'button', className: 'dsws-version__check', disabled: busy, onClick: () => { void load(true) } },
+            h(RefreshGlyph),
+            h('span', null, busy ? message('versionChecking') : message('versionCheck')),
+          ),
+        ),
+        h('div', { className: 'dsws-version__panel', role: 'status', 'aria-live': 'polite' },
+          busy && result === null
+            ? h('span', { className: 'dsws-version__spinner', 'aria-hidden': 'true' })
+            : h(VersionGlyph, { tone }),
+          h('div', { className: 'dsws-version__text' },
+            h('span', { className: 'dsws-version__status' }, title),
+            sub === null ? null : h('span', { className: 'dsws-version__sub' }, sub),
+          ),
+        ),
+        facts,
+        footer,
+      )
+    }
+
+    /**
+     * The plugin page owns the right-hand version rail but declares no slot inside
+     * it. Mount the status card as the rail's last child, after the native version
+     * facts, so it stays beside the settings instead of scrolling below the form.
+     */
+    function VersionRail() {
+      const [mount, setMount] = React.useState(null)
+      React.useEffect(() => {
+        if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return undefined
+        const aside = document.querySelector(VERSION_RAIL_SELECTOR)
+        if (aside === null || typeof aside.append !== 'function') return undefined
+        const container = document.createElement('div')
+        container.className = 'dsws-version-rail'
+        container.setAttribute('data-plugin-version-rail', '')
+        aside.append(container)
+        setMount(container)
+        return () => { container.remove() }
+      }, [])
+      if (mount === null) return null
+      return ReactDOM.createPortal(h(VersionInformation, { variant: 'rail' }), mount)
+    }
 
     /**
      * Diff the status of conversations against the previous render.
@@ -4360,6 +4619,15 @@ window.__ModuleLoader__.load({
       )
     }
 
+    /**
+     * The Workspace Status form in My Plugins -> Settings. It reuses the same
+     * Settings -> General card component; `view: 'summary'` renders one line.
+     */
+    function WorkspaceStatusBundleConfig({ view }) {
+      if (view === 'summary') return h('span', null, message('summary'))
+      return h(WorkspaceStatusSettings)
+    }
+
     /** Quiet, user-initiated suite star link: Settings → General only. */
     function StarSuiteSetting() {
       useDocumentLanguage()
@@ -4434,6 +4702,18 @@ window.__ModuleLoader__.load({
           { name: 'settings.general.item', id: 'workspace-status-star', order: 60, label: () => message('star.suite') },
           StarSuiteSetting,
         ))
+
+        // The same settings card on My Plugins -> Workspace Status -> Settings.
+        ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register(
+          { name: 'plugins.bundle.config', key: PACKAGE_NAME },
+          WorkspaceStatusBundleConfig,
+        ))
+
+        // Version check beside the settings for this locally linked bundle.
+        ctx.slots.inject('plugins.bundle.settings', () => ctx.slots.register(
+          { name: 'plugins.bundle.settings', id: 'workspace-status-version', order: 60, label: () => message('versionTitle') },
+          (props) => props?.subject?.pkg?.name === PACKAGE_NAME ? h(VersionRail) : null,
+        ))
       },
       /** Exposed for the package's own tests; the Loader ignores it. */
       __test: {
@@ -4485,6 +4765,10 @@ window.__ModuleLoader__.load({
         PinnedSection,
         WorkspaceStatusSettings,
         StarSuiteSetting,
+        WorkspaceStatusBundleConfig,
+        VersionInformation,
+        VersionRail,
+        formatCheckedAt,
         FINISHED_WINDOW_MS,
       },
     }

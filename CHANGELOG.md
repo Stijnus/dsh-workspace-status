@@ -6,6 +6,34 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## 0.5.3 — 2027-01-01
+
+### Added
+
+- **My Plugins Settings tab.** The Workspace Status settings card is also
+  registered at `plugins.bundle.config` (key `dsh-workspace-status`), so
+  **My Plugins → Workspace Status → Settings** shows the same live form and
+  its overview renders a one-line summary. The native **Settings → General**
+  card and the quiet star-suite link are unchanged.
+- **Version card with Check again.** `plugins.bundle.settings` mounts a
+  **Latest release** card in the plugin page's right-hand version rail, below
+  the native Current version / Code source / Package name facts, via a
+  `react-dom` portal into
+  `[data-plugin-detail="dsh-workspace-status"] [data-package-info]` (the
+  container is removed on unmount; nothing is duplicated in the main column).
+  It reports up-to-date, update-available with a release link and linked-copy
+  note, ahead, unpublished, unknown or unreachable, and refreshes with
+  `?refresh=1`.
+- **Host version route.** `GET /workspace-status/version` (owner-only,
+  GET-only, 405 otherwise) asks the npm registry for the `latest` dist-tag via
+  the standalone `lib/version-check.js` helper, falling back to
+  `registry.npmmirror.com`, caching a successful answer for five minutes and
+  bypassing the cache on refresh. `package.json` now publishes `lib`.
+- **Localization and tests.** Added en/zh `summary` and `version*` strings to
+  `client.js`, `locale/en.json` and `locale/zh.json`; added helper/route tests,
+  client registration and rail/status/refresh UI tests, and updated the
+  manifest and registration assertions.
+
 ## 0.5.2 — 2027-01-01
 
 ### Fixed

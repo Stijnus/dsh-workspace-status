@@ -46,7 +46,7 @@ test('the published entries and export map exist', async () => {
   for (const entry of pkg.files) {
     if (entry.includes('*')) continue
     const info = await stat(new URL(entry, root))
-    assert.ok(info.isFile(), `${entry} exists`)
+    assert.ok(info.isFile() || info.isDirectory(), `${entry} exists`)
   }
 })
 
@@ -61,7 +61,7 @@ test('the bundle patch inserts exactly this package', async () => {
 test('the host half is a well-formed Cordis plugin', async () => {
   const host = await import(new URL('index.js', root))
   assert.equal(host.name, 'workspace-status')
-  assert.deepEqual(host.inject, [])
+  assert.deepEqual(host.inject, ['connection', 'connection:authentication', 'webServer'])
   assert.equal(typeof host.apply, 'function')
 })
 
@@ -118,6 +118,11 @@ test('locale dictionaries cover the same keys', async () => {
     'notify.failed.body',
     'notify.dismiss',
     'star.suite',
+    'summary',
+    'versionTitle',
+    'versionRailTitle',
+    'versionCheck',
+    'versionUpToDate',
     'activity.failed',
     'recent.failed',
   ]) {

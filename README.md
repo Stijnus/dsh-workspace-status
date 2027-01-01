@@ -16,6 +16,9 @@ only), and a native **Settings → General** card. It decorates the shipped
 sidebar rather than replacing it; search, menus, drag order and directory
 picking stay native. Its one hard dependency is two internal DOM details, so a
 future rename degrades to "no mark / no section", not a broken sidebar.
+The same settings form is also available on **My Plugins → Workspace Status →
+Settings**, beside a **Latest release** card in the right-hand rail with a
+**Check again** button that compares the running version with npm.
 
 **Current release: [latest on npm](https://www.npmjs.com/package/dsh-workspace-status)** · [Install or update](#install) · [中文说明](#中文说明)
 
@@ -38,6 +41,10 @@ future rename degrades to "no mark / no section", not a broken sidebar.
   **Fails**, **Finishes**).
 - **Settings → General card** — native **Workspace Status** card to configure
   every surface and notification preference live without reloading.
+- **My Plugins settings & version check** — the same settings form on the
+  plugin page's **Settings** tab, plus a **Latest release** card in the right
+  rail that reports up-to-date, update-available (with a release link), ahead,
+  unpublished or unreachable states.
 - **Fork markers** — branch glyph, indent and parent-name tooltip.
 
 ## Demo
@@ -196,12 +203,24 @@ configure everything live without reloading:
 - **Workspace folder badges**: toggle multi-session count pills and breakdown
   tooltips on workspace rows
 
+The same form is reused on **My Plugins → Workspace Status → Settings** (its
+summary line describes the status marks, rails, notifications and version
+status). On that page the right-hand version rail, below the native **Current
+version / Code source / Package name** facts, mounts a **Latest release** card
+with **Check again**. The card asks `GET /workspace-status/version`; the Host
+queries the npm registry once and caches a successful answer for five minutes,
+while **Check again** sends `?refresh=1` to bypass the cache. It reports **Up to
+date**, **Update available: x.y.z** with a **View release** link and a note that
+linked local copies update from their git checkout, **Ahead of npm**, **Not
+published on npm**, or **Couldn’t check for updates**.
+
 ## Install
 
 Requires Harness `>=0.4.0-rc.1 <0.5.0-0` on the Web and Desktop clients. Node
 `>=22.18.0` is needed for the build-free package and its tests. There are no
-host services, no plugin settings and no model-visible tools or prompt changes;
-pins are the shipped Workspace registry pin set.
+plugin config keys and no model-visible tools or prompt changes; pins are the
+shipped Workspace registry pin set. The host half registers one read-only route,
+`GET /workspace-status/version`, for the version card.
 
 ```sh
 dsh plugin --profile <profile> add dsh-workspace-status
@@ -213,8 +232,8 @@ Use the profile that runs your client — `desktop` for the macOS/Windows app,
 
 `dsh plugin add` links the checkout and appends this package to
 `dsh.profile.bundles` because it declares `dsh.bundle`; sidebar → **Plugins** →
-**Add plugin** does the same. The host half contributes nothing, but the profile
-composition changes, so restart the profile's Host (quit and reopen, or restart
+**Add plugin** does the same. The host half contributes only the version route,
+but the profile composition changes, so restart the profile's Host (quit and reopen, or restart
 `dsh web`), then reload the page if the client half does not appear.
 
 Or add the package's market index under **Plugins → Discover → Index sources**:
@@ -260,13 +279,15 @@ pins remain the shipped registry state.
 
 ## How it works
 
-- **Host half** — `index.js` is an empty Cordis plugin: `apply()` does nothing,
-  `inject` is empty and no service is registered. The row exists because a
-  profile bundle needs a host side; the feature is client-only.
+- **Host half** — `index.js` registers `GET /workspace-status/version` through
+  `webServer` (owner-only and GET-only; `?refresh=1` bypasses the five-minute
+  cache) and serves the npm `latest` lookup. Everything else is client-side.
 - **Mount** — the client registers at `sidebar.footer.action` (order 950) and
   injects `slots`. It publishes a stylesheet, the hidden activity description and
   a portal anchor, and adds no control at the foot. It also registers the quiet
-  **Star the suite** link in Settings → General.
+  **Star the suite** link in Settings → General, the same settings form at
+  `plugins.bundle.config` (key `dsh-workspace-status`), and the rail version card
+  at `plugins.bundle.settings`.
 - **Data** — the marks read the feeds the browser already uses: `useWorkspaces`
   (`items`, `archivedSessionIds`, `pinnedSessionIds`) and `useSessions` (`byId`,
   `current`). DSH 0.2 supplied status through `useSessionStatus`; DSH 0.3
@@ -334,13 +355,18 @@ Preferences live in the UI and in browser storage:
 Clearing the site's storage resets every preference and collapse memory. Nothing
 is synced between browsers.
 
+The version card calls the npm registry (`registry.npmjs.org`, falling back to
+`registry.npmmirror.com`) for the `latest` dist-tag of `dsh-workspace-status` and
+caches a successful answer for five minutes; errors are not cached.
+
 ## Privacy and limits
 
-- The plugin is client-side: no host service, no settings file, no model-visible
-  tools and no prompt changes.
+- The sidebar features are client-side: no settings file, no model-visible tools
+  and no prompt changes. The host half serves only the owner-only version route.
 - It reads conversation titles, timestamps and status flags from feeds the
-  sidebar already renders. It does not read message content and makes no network
-  request of its own.
+  sidebar already renders. It does not read message content. The only network
+  request is the version check's npm registry `latest` lookup when the version
+  card loads or **Check again** is clicked.
 - Notification bodies (title, reason, workspace) are rendered by the OS for a
   desktop notification and by the app for an in-app notice.
 - Notifications are local: no email, IM or web push, no history replay, and they
@@ -367,6 +393,8 @@ is synced between browsers.
 | No desktop notification while the window is focused | By design: a focused window gets the in-app notice instead. Desktop notifications are raised only in the background with permission granted. |
 | A conversation finished but nothing notified | Only pinned conversations notify, and only on transitions after mount. Pin it first; the conversation you are viewing is skipped while focused. |
 | A green dot seems stuck | It lapses one hour after the session's last update, or its observed stop; opening the conversation clears the unread state sooner. |
+| The version card says “Couldn’t check for updates” | The Host route or the npm registry was unreachable. Click **Check again**, or check the console for `/workspace-status/version`. |
+| The version card says “Not published on npm” | The package has no npm `latest` dist-tag yet; a linked checkout still works. |
 
 ## Verify
 
@@ -412,6 +440,17 @@ Pinned notifications:
    notice names the reason and workspace and dismisses with **×** or after eight
    seconds. Reload: the bell, speaker and preferences persist.
 
+Version card:
+
+1. Open **My Plugins → Workspace Status → Settings** — the same settings form
+   appears in the main column (and a one-line summary on the plugin overview),
+   with the **Latest release** card in the right-hand rail below the native
+   **Current version / Code source / Package name** facts. No version card is
+   duplicated in the main column.
+2. Click **Check again** — the button briefly reads **Checking…** and “Last
+   checked at HH:MM” updates; a newer npm release shows **Update available**
+   with a **View release** link to the GitHub tag.
+
 ## Development
 
 ```sh
@@ -423,8 +462,11 @@ component with fake standard hooks, and asserts the emitted stylesheet and hidde
 description across waiting/running/finished, subagent, archived, ungrouped,
 expiry, pinned grouping, hide rules, pin precedence and selector escaping. It also
 covers the three rails, fork markers, notification transitions, the footer
-fallback and the settings link. A manifest test checks the bundle patch, export
-map, locale parity and the loader envelope.
+fallback, the settings link, the My Plugins settings tab and the rail version
+card (mount, portal cleanup, all status labels and `?refresh=1`). The version
+helper and `GET /workspace-status/version` route have their own tests with a
+stubbed npm registry, owner access and 405 handling. A manifest test checks the
+bundle patch, export map, locale parity and the loader envelope.
 
 There is no build step: `index.js` and `client.js` are the published artifacts.
 

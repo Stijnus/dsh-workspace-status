@@ -135,14 +135,14 @@ function srText(tree) {
 
 const NOW = Date.now()
 
-test('the module registers the footer entry, the settings card, and the quiet star-suite settings link', () => {
+test('the module registers the footer entry, the settings card, the star link, and the plugin-page slots', () => {
   const { definition, module, registrations } = mountClient()
   assert.equal(definition.id, 'dsh-workspace-status')
   assert.equal(typeof definition.factory, 'function')
   assert.equal(module.name, 'workspace-status')
   assert.equal(module.inject.length, 1)
   assert.equal(module.inject[0], 'slots')
-  assert.equal(registrations.length, 3)
+  assert.equal(registrations.length, 5)
   const footer = registrations.find((entry) => entry.spec.name === 'sidebar.footer.action')
   assert.ok(footer, 'the footer entry is registered')
   assert.equal(footer.spec.id, 'workspace-status')
@@ -153,6 +153,12 @@ test('the module registers the footer entry, the settings card, and the quiet st
   const star = registrations.find((entry) => entry.spec.name === 'settings.general.item')
   assert.ok(star, 'the quiet star link registers as a settings item')
   assert.equal(star.spec.id, 'workspace-status-star')
+  const bundleConfig = registrations.find((entry) => entry.spec.name === 'plugins.bundle.config')
+  assert.ok(bundleConfig, 'the settings form registers on the My Plugins page')
+  assert.equal(bundleConfig.spec.key, 'dsh-workspace-status')
+  const version = registrations.find((entry) => entry.spec.name === 'plugins.bundle.settings')
+  assert.ok(version, 'the version card registers on the My Plugins page')
+  assert.equal(version.spec.id, 'workspace-status-version')
   assert.ok(!registrations.some((entry) => entry.spec.name === 'shell.overlay'), 'no timed star popup registers on the shell overlay')
 })
 
