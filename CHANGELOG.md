@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## 0.5.2 — 2027-01-01
+
 ### Fixed
 
 - **The sidebar rail no longer paints over the Workspaces header and rows on

@@ -1,6 +1,6 @@
 {
   "name": "dsh-workspace-status",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "Workspace status marks & folder badges, Waiting/Active/Recently done rails, compact sidebar status bar, Pinned section, all-conversation notifications and Settings card for DeepSeek Harness.",
   "author": "stijnus",
   "type": "module",

@@ -80,8 +80,9 @@ Rules for a shared checkout:
 | 0.4.4 | Release workflow on Node 24 actions and a manual dry-run path | `lead` session |
 | 0.5.0 | All-conversation notifications, compact status bar, rail quick actions, folder badges, Settings card, and DSH 0.3.0-rc.5 fixes | `antigravity` session |
 | 0.5.1 | DSH 0.4.0-rc.1 support: colon `uiSession:sessionStatus` key and widened `engines.dsh` | `lead` session |
+| 0.5.2 | Sidebar rail row height, gated grid-row placement, and pinned rows keeping their workspace | `lead` session |
 
-**Next free version: 0.5.2.** Claim it here before tagging.
+**Next free version: 0.5.3.** Claim it here before tagging.
 
 The checks above are enforced, not remembered: `.githooks/pre-push` refuses a
 pushed `v*` tag while the version already exists on npm or while `RELEASING.md`
