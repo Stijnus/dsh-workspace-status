@@ -179,3 +179,22 @@ test('version endpoint requires owner access and GET', async (t) => {
   })
   assert.equal(post.status, 405)
 })
+
+test('the probe re-reads the installed version on a cached registry answer', async () => {
+  let current = '0.4.3'
+  const probe = createVersionProbe({
+    name: 'demo',
+    current: () => current,
+    fetchImpl: async () => Response.json({ version: '0.4.4' }),
+    now: () => 1000,
+  })
+  const first = await probe()
+  assert.equal(first.current, '0.4.3')
+  assert.equal(first.status, 'update-available')
+  current = '0.4.4'
+  const second = await probe()
+  assert.equal(second.current, '0.4.4')
+  assert.equal(second.latest, '0.4.4')
+  assert.equal(second.status, 'up-to-date')
+  assert.equal(second.checkedAt, first.checkedAt)
+})

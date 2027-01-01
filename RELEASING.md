@@ -82,8 +82,9 @@ Rules for a shared checkout:
 | 0.5.1 | DSH 0.4.0-rc.1 support: colon `uiSession:sessionStatus` key and widened `engines.dsh` | `lead` session |
 | 0.5.2 | Sidebar rail row height, gated grid-row placement, and pinned rows keeping their workspace | `lead` session |
 | 0.5.3 | My Plugins Settings tab and right-rail Latest release version card | lead session |
+| 0.5.4 | Version card reads the installed version on every request so a bumped linked checkout is not shown as update-available | lead session |
 
-**Next free version: 0.5.4.** Claim it here before tagging.
+**Next free version: 0.5.5.** Claim it here before tagging.
 
 The checks above are enforced, not remembered: `.githooks/pre-push` refuses a
 pushed `v*` tag while the version already exists on npm or while `RELEASING.md`

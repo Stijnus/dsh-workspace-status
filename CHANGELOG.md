@@ -6,6 +6,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## 0.5.4 — 2027-01-01
+
+### Fixed
+
+- **My Plugins → Latest release:** the Host version route now reads the installed
+  `package.json` version on every request instead of the version captured when the
+  Host module loaded, and a cached npm answer re-evaluates the status when that
+  version changes. A version bump in a linked checkout — or a release published
+  without reloading the plugin — no longer shows **Update available** for a copy
+  that is already current.
+
 ## 0.5.3 — 2027-01-01
 
 ### Added
