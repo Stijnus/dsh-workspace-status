@@ -1816,6 +1816,83 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * The pinned rows the Pinned section currently renders: none while the
+     * section is collapsed, and none inside a collapsed workspace group.
+     *
+     * The tree hides only rows this list carries: a collapsed Pinned section
+     * must not hide conversations it is not showing anywhere.
+     * @param model - pinned view model from {@link buildPinnedView}.
+     * @param view - remembered pinned view state ({ sectionCollapsed, groups }).
+     * @returns ids of the rows the section shows right now.
+     */
+    function pinnedShownIds(model, view) {
+      if (model === null || typeof model !== 'object') return []
+      if (view !== null && typeof view === 'object' && view.sectionCollapsed === true) return []
+      const groups = Array.isArray(model.groups) ? model.groups : []
+      const collapsed = view !== null && typeof view === 'object' && view.groups !== null && typeof view.groups === 'object'
+        ? view.groups
+        : {}
+      const ids = []
+      for (const group of groups) {
+        if (group === null || typeof group !== 'object') continue
+        if (collapsed[group.key] === true) continue
+        for (const session of Array.isArray(group.sessions) ? group.sessions : []) {
+          if (typeof session?.id === 'string' && session.id !== '') ids.push(session.id)
+        }
+      }
+      return ids
+    }
+
+    /**
+     * Which shown pinned rows may leave the Workspaces tree.
+     *
+     * A row is lifted out of the tree only while its group keeps at least one
+     * other visible row. Opening a workspace whose conversations are all pinned
+     * must still list them instead of showing an empty group; the ungrouped
+     * bucket follows the same rule. Archived, blank, subagent and side
+     * sessions are not rows there, so they never keep a group non-empty.
+     * @param pinnedIds - ids the Pinned section is showing right now.
+     * @param items - Workspace rows with their sessionIds.
+     * @param byId - Session summaries.
+     * @param archivedSessionIds - registry archive set (the default tree hides them).
+     * @param currentId - explicit current session id from the feed, when any.
+     * @returns the ids the tree may hide.
+     */
+    function liftablePinnedIds(pinnedIds, items, byId, archivedSessionIds, currentId) {
+      if (!Array.isArray(pinnedIds) || pinnedIds.length === 0) return []
+      const sessions = byId !== null && typeof byId === 'object' ? byId : {}
+      const archived = new Set(Array.isArray(archivedSessionIds) ? archivedSessionIds : [])
+      const current = currentRowSessionId(sessions, currentId)
+      const visible = (id) => {
+        const row = sessions[id]
+        if (row === null || row === undefined || typeof row !== 'object') return false
+        if (isHiddenOrigin(row)) return false
+        if (row.blank === true && id !== current) return false
+        if (archived.has(id)) return false
+        return true
+      }
+      const shown = new Set()
+      for (const id of pinnedIds) if (typeof id === 'string' && id !== '') shown.add(id)
+      const groups = []
+      const accounted = new Set()
+      for (const workspace of Array.isArray(items) ? items : []) {
+        if (workspace === null || typeof workspace !== 'object') continue
+        const ids = (Array.isArray(workspace.sessionIds) ? workspace.sessionIds : [])
+          .map((id) => String(id))
+          .filter((id) => visible(id))
+        for (const id of ids) accounted.add(id)
+        groups.push(ids)
+      }
+      groups.push(Object.keys(sessions).filter((id) => !accounted.has(id) && visible(id)))
+      const keep = new Set()
+      for (const group of groups) {
+        if (group.length === 0) continue
+        if (group.every((id) => shown.has(id))) for (const id of group) keep.add(id)
+      }
+      return pinnedIds.filter((id) => typeof id === 'string' && shown.has(id) && !keep.has(id))
+    }
+
+    /**
      * Sessions that continue another conversation, keyed by session id.
      *
      * The shell keeps forks flat: the stored session records its parent and the
@@ -2018,7 +2095,12 @@ window.__ModuleLoader__.load({
       '@keyframes dsws-spin{to{transform:rotate(360deg)}}',
       '.dsws-pinned{flex:none;box-sizing:border-box;display:flex;flex-direction:column;gap:2px;',
       'margin:0 0 6px;padding:0;min-height:0}',
-      '.dsws-pinned[data-rail="true"],.dsws-pinned:empty{display:none}',
+      /* Collapsed to the icon rail the host is hidden outright. Expanded with
+         nothing to show it still owns the native 2px spacer row: row 3 is
+         max-content, so an empty box contributes only this min-height and
+         drops its 6px bottom margin. */
+      '.dsws-pinned[data-rail="true"]{display:none}',
+      '.dsws-pinned:empty{min-height:2px;margin-bottom:0}',
       '.dsws-pinned-inner{flex:none;box-sizing:border-box;max-height:min(40vh,320px);overflow-y:auto;',
       'overflow-x:hidden;margin:0;padding:0 2px 2px;overscroll-behavior:contain;',
       '--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);',
@@ -2470,16 +2552,26 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Compute the 4-track `grid-template-rows` override that lets the portal
-     * host occupy row 3 (the narrow spacer track) without freezing row 4
-     * (`.regionArea`) to a stale pixel height from `getComputedStyle`.
+     * Compute the 4-track `grid-template-rows` override that gives the portal
+     * host its own full-height row 3 above `.regionArea` (row 4), without
+     * freezing row 4 to a stale pixel height from `getComputedStyle`.
      *
-     * On DSH 0.3, `.scrollArea` scrolls (`flows === 'outer'`) and row 4 is
+     * Row 3 is `max-content`, never `minmax(<spacer>, max-content)`: a
+     * growable track only reaches its content height when the grid has
+     * positive free space to distribute, and in a populated sidebar the panel
+     * rows plus the Workspaces region already fill the `.scrollArea` scroller.
+     * With no free space the row stayed at its 2px base, the host measured 0px
+     * (its 6px bottom margin did not fit a 2px track) and the rail content
+     * painted over the Workspaces header and rows. `max-content` always takes
+     * the host's full height and lets the scroller scroll, which is the shipped
+     * layout's own overflow. The empty host keeps the native 2px gutter through
+     * its own `min-height` (`.dsws-pinned:empty`), so row 3 still reads as a
+     * spacer when no status bar, rail or pinned section is rendered.
+     *
+     * On DSH 0.3/0.4, `.scrollArea` scrolls (`flows === 'outer'`) and row 4 is
      * `max-content` (with `WorkspaceBrowser` capping itself to `100cqh`). On
      * DSH 0.2.2, `.scrollArea` is a fixed non-scrolling grid whose row 4 is
-     * `minmax(0, 1fr)`. Row 3 uses `minmax(<spacer>, max-content)` so it
-     * preserves the native gutter when empty/collapsed and expands to content
-     * when rails are shown.
+     * `minmax(0, 1fr)`.
      *
      * @param computedRows - resolved `getComputedStyle(area).gridTemplateRows`.
      * @param flowsOuter - whether an ancestor already owns sidebar scrolling.
@@ -2489,7 +2581,16 @@ window.__ModuleLoader__.load({
       const tracks = String(computedRows ?? '').split(' ').filter(Boolean)
       if (tracks.length !== 4 || !(parseFloat(tracks[2]) < 6)) return null
       const row4 = flowsOuter ? 'max-content' : 'minmax(0, 1fr)'
-      return `${tracks[0]} max-content minmax(${tracks[2]}, max-content) ${row4}`
+      return `${tracks[0]} max-content max-content ${row4}`
+    }
+
+    /** Warn once when the sidebar grid no longer matches the supported layout. */
+    let gridTemplateWarned = false
+    function warnGridTemplate(rows) {
+      if (gridTemplateWarned) return
+      gridTemplateWarned = true
+      if (typeof console === 'undefined' || typeof console.warn !== 'function') return
+      console.warn('dsh-workspace-status: sidebar grid rows are not the supported layout (' + String(rows) + '); the sidebar rail falls back to the footer slot')
     }
 
     /**
@@ -2500,11 +2601,18 @@ window.__ModuleLoader__.load({
      * the browser's own React tree. A MutationObserver restores the insertion
      * if a shell re-render removes it and mirrors the sidebar's collapsed
      * state so the rails disappear with the wide layout.
+     *
+     * The host may claim grid row 3 only when the shipped four-track template is
+     * the one measured: the row patch and the cell placement are applied
+     * together or not at all. A refused template leaves the host out of the DOM
+     * and reports `placed === false`, so the caller renders the rails in the
+     * footer fallback instead of a host that would overflow onto the list.
      * @param marker - the mount's own DOM node, used only to prove React mounted us.
      * @param initialWide - optional `wide` owner prop from `SidebarRoot`.
-     * @returns the container, `sync(wide)` updater, and disposer, or null outside a browser DOM.
+     * @param onPlacement - called with whether the host currently owns the rail row, and the host.
+     * @returns the container, current placement, `sync(wide)` updater, and disposer, or null outside a browser DOM.
      */
-    function attachPinnedHost(marker, initialWide) {
+    function attachPinnedHost(marker, initialWide, onPlacement) {
       if (typeof document === 'undefined' || marker === null) return null
       const region = document.querySelector(REGION_SELECTOR)
       if (region === null || region.parentElement === null) return null
@@ -2519,6 +2627,18 @@ window.__ModuleLoader__.load({
       let patchedArea = null
       let observedParent = null
       let observedRoot = null
+      let placed = false
+
+      const reportPlaced = (next) => {
+        if (next === placed) return
+        placed = next
+        if (typeof onPlacement !== 'function') return
+        try {
+          onPlacement(next, host)
+        } catch {
+          // A caller's listener must never break placement.
+        }
+      }
 
       const restoreArea = () => {
         if (patchedArea === null) return
@@ -2548,25 +2668,29 @@ window.__ModuleLoader__.load({
 
       const place = () => {
         const current = document.querySelector(REGION_SELECTOR)
-        if (current === null || current.parentElement === null) return
+        if (current === null || current.parentElement === null) {
+          reportPlaced(false)
+          return
+        }
         const area = current.parentElement
         const root = findSidebarRoot(current)
         rebindObservers(area, root)
-
-        if (host.parentElement !== area || host.nextElementSibling !== current) {
-          area.insertBefore(host, current)
-        }
 
         const collapsed = isSidebarCollapsed(current, wideHint)
         if (host.getAttribute('data-rail') !== String(collapsed)) {
           host.setAttribute('data-rail', String(collapsed))
         }
 
-        // While collapsed, `.scrollArea` switches to `display: flex; overflow: visible`.
-        // Skip scroll/grid measurement until expanded so a cold-collapsed launch
-        // never caches `data-scroll="self"` or skips grid placement on expand.
+        // While collapsed, `.scrollArea` switches to `display: flex; overflow: visible`
+        // and only the hidden host belongs there; skip scroll/grid measurement until
+        // expanded so a cold-collapsed launch never caches `data-scroll="self"` or skips
+        // grid placement on expand.
         if (collapsed) {
           lastCollapsed = true
+          if (host.parentElement !== area || host.nextElementSibling !== current) {
+            area.insertBefore(host, current)
+          }
+          reportPlaced(true)
           return
         }
 
@@ -2574,29 +2698,58 @@ window.__ModuleLoader__.load({
         if (parentChanged || lastCollapsed !== false) {
           measuredParent = area
           lastCollapsed = false
-          const flows = scrollsWithAncestor(host) ? 'outer' : 'self'
+          const flows = scrollsWithAncestor(current) ? 'outer' : 'self'
           if (host.getAttribute('data-scroll') !== flows) host.setAttribute('data-scroll', flows)
+        }
+
+        const placeHost = () => {
+          if (host.parentElement !== area || host.nextElementSibling !== current) {
+            area.insertBefore(host, current)
+          }
         }
 
         const laid = typeof window === 'undefined' ? undefined : window.getComputedStyle(area)
         if (laid !== undefined && laid.display === 'grid') {
+          // Read the shipped template, never our own override: release the previous
+          // patch first so a changed shell grid cannot hide behind the inline value.
+          restoreArea()
+          const nativeRows = window.getComputedStyle(area).gridTemplateRows
+          const flowsOuter = host.getAttribute('data-scroll') === 'outer'
+          const nextRows = computeGridTemplateRows(nativeRows, flowsOuter)
+          if (nextRows === null) {
+            // Without the matching template a row-3 host overflows onto the Workspaces
+            // list (its max-content content cannot grow the 2px track); keep it out of
+            // the DOM and let the caller render the rail in the footer fallback instead.
+            host.remove()
+            host.style.removeProperty('grid-column')
+            host.style.removeProperty('grid-row')
+            warnGridTemplate(nativeRows)
+            reportPlaced(false)
+            return
+          }
+          placeHost()
           host.style.gridColumn = '2'
           host.style.gridRow = '3'
-          if (patchedArea !== null && patchedArea.element !== area) restoreArea()
-          if (patchedArea === null) {
-            const flowsOuter = host.getAttribute('data-scroll') === 'outer'
-            const nextRows = computeGridTemplateRows(laid.gridTemplateRows, flowsOuter)
-            if (nextRows !== null) {
-              patchedArea = { element: area, previous: area.style.gridTemplateRows ?? '' }
-              area.style.gridTemplateRows = nextRows
-            }
-          }
+          patchedArea = { element: area, previous: area.style.gridTemplateRows ?? '', applied: nextRows }
+          area.style.gridTemplateRows = nextRows
+          reportPlaced(true)
+          return
         }
+
+        // A non-grid scroller needs no cell: the host flows before the region.
+        restoreArea()
+        host.style.removeProperty('grid-column')
+        host.style.removeProperty('grid-row')
+        placeHost()
+        reportPlaced(true)
       }
 
       place()
       return {
         host,
+        get placed() {
+          return placed
+        },
         sync(nextWide) {
           wideHint = nextWide
           place()
@@ -2971,8 +3124,12 @@ window.__ModuleLoader__.load({
       unpinSession,
       managedNotifications,
       showTools = true,
+      view: controlledView,
+      setView: controlledSetView,
     }) {
-      const [view, setView] = React.useState(readViewState)
+      const [ownView, setOwnView] = React.useState(readViewState)
+      const view = controlledView !== undefined ? controlledView : ownView
+      const setView = controlledSetView !== undefined ? controlledSetView : setOwnView
       const [clock, setClock] = React.useState(() => Date.now())
       const [pending, setPending] = React.useState(() => ({}))
       const [notifyPrefs, setNotifyPrefs] = React.useState(readNotificationPrefs)
@@ -3806,17 +3963,26 @@ window.__ModuleLoader__.load({
       const wideRef = React.useRef(wide)
       wideRef.current = wide
       const [portalHost, setPortalHost] = React.useState(undefined)
+      const [pinnedView, setPinnedView] = React.useState(readViewState)
       React.useEffect(() => {
         // The shell may commit the sidebar region after this slot's subtree, so
         // keep looking for a few frames instead of giving up on the first pass.
-        let attached = attachPinnedHost(markerRef.current, wideRef.current)
+        let disposed = false
+        const onPlacement = (nextPlaced, nextHost) => {
+          if (disposed) return
+          setPortalHost(nextPlaced ? nextHost : undefined)
+        }
+        const accept = (handle) => {
+          attachedRef.current = handle
+          setPortalHost(handle.placed ? handle.host : undefined)
+        }
+        let attached = attachPinnedHost(markerRef.current, wideRef.current, onPlacement)
         let frame = 0
         let raf = 0
         const retry = () => {
-          attached = attachPinnedHost(markerRef.current, wideRef.current)
+          attached = attachPinnedHost(markerRef.current, wideRef.current, onPlacement)
           if (attached !== null) {
-            attachedRef.current = attached
-            setPortalHost(attached.host)
+            accept(attached)
             return
           }
           if (++frame < 120) {
@@ -3830,12 +3996,12 @@ window.__ModuleLoader__.load({
           }
         }
         if (attached !== null) {
-          attachedRef.current = attached
-          setPortalHost(attached.host)
+          accept(attached)
         } else if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
           raf = window.requestAnimationFrame(retry)
         }
         return () => {
+          disposed = true
           if (raf !== 0) window.cancelAnimationFrame(raf)
           if (attached !== null) attached.dispose()
           attachedRef.current = null
@@ -3846,8 +4012,13 @@ window.__ModuleLoader__.load({
         if (attachedRef.current !== null) attachedRef.current.sync(wide)
       }, [wide])
 
+      // The tree lifts only rows the Pinned section is actually showing, and never
+      // empties a Workspace: an all-pinned workspace keeps its rows below.
+      const hiddenPinIds = portalHost === undefined || !prefs.showPinnedSection
+        ? []
+        : liftablePinnedIds(pinnedShownIds(pinnedModel, pinnedView), items, byId, archived, currentId)
       const cssText = BASE_CSS + RAIL_CSS + PINNED_CSS + rowCss(activity, prefs.showFolderBadges) + branchCss(branches)
-        + (portalHost === undefined || !prefs.showPinnedSection ? '' : hideCss(pinnedModel.ids))
+        + hideCss(hiddenPinIds)
       const children = [h('style', { key: 'style', 'data-plugin-css': STYLE_ID }, cssText)]
 
       if (activity.marked > 0) {
@@ -3927,6 +4098,8 @@ window.__ModuleLoader__.load({
           unpinSession,
           managedNotifications,
           showTools: !(portalHost !== undefined && prefs.showStatusBar),
+          view: pinnedView,
+          setView: setPinnedView,
         }))
       }
       if (rail.length > 0) {
@@ -4286,6 +4459,8 @@ window.__ModuleLoader__.load({
         buildNotificationSessions,
         filterNotificationEvents,
         hideCss,
+        pinnedShownIds,
+        liftablePinnedIds,
         branchRows,
         branchCss,
         syncBranchTitles,

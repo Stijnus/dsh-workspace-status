@@ -432,6 +432,66 @@ test('the hide rules lift only the rows the pinned section actually shows', () =
   assert.ok(css.includes('[data-row-key="session:b\\"c"]'))
 })
 
+test('pinned rows stay in the Workspaces tree while the Pinned section is collapsed', () => {
+  const { module } = loadClient()
+  const { pinnedShownIds, liftablePinnedIds } = module.__test
+  const shown = (...args) => Array.from(pinnedShownIds(...args))
+  const lift = (...args) => Array.from(liftablePinnedIds(...args))
+  const model = {
+    ids: ['s1'],
+    total: 1,
+    groups: [{ key: 'w1', title: 'One', count: 1, sessions: [{ id: 's1' }] }],
+  }
+  const items = [workspace('w1', 'One', ['s1', 's2'])]
+  const sessions = {
+    s1: { id: 's1', displayTitle: 'Pinned', updatedAt: NOW, running: false },
+    s2: { id: 's2', displayTitle: 'Other', updatedAt: NOW, running: false },
+  }
+  assert.deepEqual(shown(model, { sectionCollapsed: false, groups: {} }), ['s1'])
+  assert.deepEqual(shown(model, { sectionCollapsed: true, groups: {} }), [])
+  assert.deepEqual(shown(model, { sectionCollapsed: false, groups: { w1: true } }), [])
+  // Section open: the pinned row leaves the tree while its group keeps another row.
+  assert.deepEqual(lift(['s1'], items, sessions, [], undefined), ['s1'])
+  // Section collapsed: nothing is lifted, so the tree shows its rows again.
+  assert.deepEqual(lift(shown(model, { sectionCollapsed: true, groups: {} }), items, sessions, [], undefined), [])
+  // A collapsed workspace group inside Pinned returns that group's rows to the tree too.
+  assert.deepEqual(lift(shown(model, { sectionCollapsed: false, groups: { w1: true } }), items, sessions, [], undefined), [])
+})
+
+test('an all-pinned workspace keeps its rows in the Workspaces tree', () => {
+  const { module } = loadClient()
+  const { liftablePinnedIds } = module.__test
+  const lift = (...args) => Array.from(liftablePinnedIds(...args))
+  const only = [workspace('w1', 'Only', ['s1'])]
+  const single = { s1: { id: 's1', displayTitle: 'Only', updatedAt: NOW, running: false } }
+  assert.deepEqual(
+    lift(['s1'], only, single, [], undefined),
+    [],
+    'hiding the only row would empty the workspace',
+  )
+  const pair = [workspace('w1', 'Pair', ['s1', 's2'])]
+  const both = {
+    s1: { id: 's1', displayTitle: 'Pinned', updatedAt: NOW, running: false },
+    s2: { id: 's2', displayTitle: 'Archived', updatedAt: NOW, running: false },
+  }
+  assert.deepEqual(lift(['s1'], pair, both, ['s2'], undefined), [], 'an archived sibling is not a visible row')
+  assert.deepEqual(lift(['s1'], pair, both, [], undefined), ['s1'], 'a visible sibling keeps the group non-empty')
+  const origins = [workspace('w1', 'Origins', ['s1', 's2', 's3'])]
+  const rows = {
+    s1: { id: 's1', displayTitle: 'Pinned', updatedAt: NOW, running: false },
+    s2: { id: 's2', displayTitle: 'Worker', updatedAt: NOW, running: false, origin: 'subagent' },
+    s3: { id: 's3', displayTitle: '', updatedAt: NOW, running: false, blank: true },
+  }
+  assert.deepEqual(lift(['s1'], origins, rows, [], undefined), [], 'subagent and unselected blank rows are not rows there')
+  assert.deepEqual(lift(['s1'], origins, rows, [], 's3'), ['s1'], 'the selected blank row is a visible row')
+  const pinned = { id: 'u1', displayTitle: 'Pinned', updatedAt: NOW, running: false }
+  assert.deepEqual(lift(['u1'], [], { u1: pinned }, [], undefined), [], 'ungrouped keeps its only row')
+  assert.deepEqual(
+    lift(['u1'], [], { u1: pinned, u2: { id: 'u2', displayTitle: 'Other', updatedAt: NOW, running: false } }, [], undefined),
+    ['u1'],
+  )
+})
+
 test('relative labels match the sidebar vocabulary', () => {
   const { module } = loadClient()
   const { relativeTime } = module.__test
@@ -483,6 +543,230 @@ test('without a mounted host the pinned section renders inline instead of vanish
     !nodes(idle).some((node) => node.props && node.props['data-fallback'] === 'true'),
     'no fallback without pinned conversations',
   )
+})
+
+test('the rail host hides only on the rail and keeps a 2px spacer row when empty', () => {
+  const { registrations } = mountClient()
+  const tree = render(registrations[0].component, { items: [], pinned: [], sessions: {}, statuses: {} })
+  const css = styleText(tree)
+  assert.ok(css.includes('.dsws-pinned[data-rail="true"]{display:none}'), 'collapsed rail still hides the host')
+  assert.ok(
+    css.includes('.dsws-pinned:empty{min-height:2px;margin-bottom:0}'),
+    'an empty host still owns the native 2px spacer row now that row 3 is max-content',
+  )
+  assert.ok(
+    !css.includes('.dsws-pinned[data-rail="true"],.dsws-pinned:empty{display:none}'),
+    'the empty host must not be display:none or the spacer row collapses to 0',
+  )
+})
+
+test('attachPinnedHost gates the grid cell on the template patch and falls back when refused', () => {
+  let definition
+  const makeEl = (tag, classes = [], parent = null) => {
+    const attrs = new Map()
+    const el = {
+      tagName: tag,
+      className: classes.join(' '),
+      classList: [...classes],
+      parentElement: parent,
+      children: [],
+      style: {
+        gridTemplateRows: '',
+        removeProperty(name) {
+          if (name === 'grid-column') delete this.gridColumn
+          else if (name === 'grid-row') delete this.gridRow
+        },
+      },
+      get nextElementSibling() {
+        if (!this.parentElement) return null
+        const idx = this.parentElement.children.indexOf(this)
+        return idx >= 0 && idx + 1 < this.parentElement.children.length
+          ? this.parentElement.children[idx + 1]
+          : null
+      },
+      insertBefore(child, before) {
+        if (child.parentElement) {
+          const oldIdx = child.parentElement.children.indexOf(child)
+          if (oldIdx >= 0) child.parentElement.children.splice(oldIdx, 1)
+        }
+        child.parentElement = this
+        const idx = this.children.indexOf(before)
+        if (idx >= 0) this.children.splice(idx, 0, child)
+        else this.children.push(child)
+      },
+      remove() {
+        if (!this.parentElement) return
+        const idx = this.parentElement.children.indexOf(this)
+        if (idx >= 0) this.parentElement.children.splice(idx, 1)
+        this.parentElement = null
+      },
+      getAttribute(name) { return attrs.has(name) ? attrs.get(name) : null },
+      setAttribute(name, value) { attrs.set(name, String(value)) },
+      removeAttribute(name) { attrs.delete(name) },
+    }
+    if (parent) parent.children.push(el)
+    return el
+  }
+  const body = makeEl('BODY')
+  const root = makeEl('DIV', ['kB3qhq_root'], body)
+  const scrollRegion = makeEl('DIV', ['kB3qhq_scrollRegion'], root)
+  const scrollArea = makeEl('DIV', ['kB3qhq_scrollArea'], scrollRegion)
+  const regionArea = makeEl('DIV', ['kB3qhq_regionArea'], scrollArea)
+  const controls = { display: 'grid', rows: '8px 104px 12px 36px' }
+  const document = {
+    body,
+    documentElement: { lang: 'en' },
+    querySelector(sel) { return sel.includes('_regionArea') ? regionArea : null },
+    createElement(tag) { return makeEl(tag.toUpperCase()) },
+  }
+  const window = {
+    __ModuleLoader__: { load(v) { definition = v } },
+    getComputedStyle(el) {
+      if (el === scrollArea) {
+        return { display: controls.display, overflowY: 'auto', gridTemplateRows: controls.rows }
+      }
+      return { display: 'flex', overflowY: 'visible' }
+    },
+  }
+  const warnings = []
+  const quiet = { warn: (...args) => { warnings.push(args.join(' ')) }, log() {}, error() {} }
+  class FakeObserver {
+    observe() {}
+    disconnect() {}
+  }
+  vm.runInNewContext(source, { window, document, MutationObserver: FakeObserver, localStorage: undefined, navigator: undefined, console: quiet })
+  const mod = definition.factory((name) => {
+    if (name === 'react') return makeReact()
+    if (name === 'react-dom') return { createPortal: (c) => c }
+    throw new Error(`unexpected require: ${name}`)
+  })
+
+  const placements = []
+  const handle = mod.__test.attachPinnedHost({}, true, (placed, host) => placements.push([placed, host !== undefined]))
+  assert.ok(handle)
+  // Row 3 resolves to 12px, so the patch is refused: the host must not claim the 2px row.
+  assert.equal(handle.placed, false)
+  assert.equal(handle.host.parentElement, null, 'the host stays out of the sidebar grid')
+  assert.equal(handle.host.style.gridColumn, undefined, 'no grid cell is claimed without the patch')
+  assert.equal(handle.host.style.gridRow, undefined)
+  assert.equal(scrollArea.style.gridTemplateRows, '', 'the refused patch leaves the shell grid alone')
+  assert.equal(regionArea.parentElement, scrollArea, 'the region is untouched')
+  assert.equal(warnings.length, 1, 'one warning names the unsupported layout')
+  assert.match(warnings[0], /not the supported layout/)
+
+  // A shell re-render with the supported four-track grid lets the host take its row.
+  controls.rows = '8px 104px 2px 36px'
+  handle.sync(true)
+  assert.equal(handle.placed, true)
+  assert.equal(handle.host.parentElement, scrollArea)
+  assert.equal(handle.host.nextElementSibling, regionArea)
+  assert.equal(handle.host.style.gridColumn, '2')
+  assert.equal(handle.host.style.gridRow, '3')
+  assert.equal(scrollArea.style.gridTemplateRows, '8px max-content max-content max-content')
+  assert.deepEqual(placements.at(-1), [true, true])
+  assert.equal(warnings.length, 1, 'the warning is printed once')
+
+  // A later five-track grid is detected on re-validation: the host leaves the grid again.
+  controls.rows = '8px 104px 2px 36px 12px'
+  handle.sync(true)
+  assert.equal(handle.placed, false)
+  assert.equal(handle.host.parentElement, null)
+  assert.equal(handle.host.style.gridColumn, undefined)
+  assert.equal(handle.host.style.gridRow, undefined)
+  assert.equal(scrollArea.style.gridTemplateRows, '', 'the old patch is rolled back')
+  assert.deepEqual(placements.at(-1), [false, true])
+  assert.equal(warnings.length, 1)
+
+  handle.dispose()
+  assert.equal(handle.host.parentElement, null)
+  assert.equal(scrollArea.style.gridTemplateRows, '')
+})
+
+test('attachPinnedHost flows before the region on a non-grid sidebar scroller', () => {
+  let definition
+  const makeEl = (tag, classes = [], parent = null) => {
+    const attrs = new Map()
+    const el = {
+      tagName: tag,
+      className: classes.join(' '),
+      classList: [...classes],
+      parentElement: parent,
+      children: [],
+      style: {
+        gridTemplateRows: '',
+        removeProperty(name) {
+          if (name === 'grid-column') delete this.gridColumn
+          else if (name === 'grid-row') delete this.gridRow
+        },
+      },
+      get nextElementSibling() {
+        if (!this.parentElement) return null
+        const idx = this.parentElement.children.indexOf(this)
+        return idx >= 0 && idx + 1 < this.parentElement.children.length
+          ? this.parentElement.children[idx + 1]
+          : null
+      },
+      insertBefore(child, before) {
+        if (child.parentElement) {
+          const oldIdx = child.parentElement.children.indexOf(child)
+          if (oldIdx >= 0) child.parentElement.children.splice(oldIdx, 1)
+        }
+        child.parentElement = this
+        const idx = this.children.indexOf(before)
+        if (idx >= 0) this.children.splice(idx, 0, child)
+        else this.children.push(child)
+      },
+      remove() {
+        if (!this.parentElement) return
+        const idx = this.parentElement.children.indexOf(this)
+        if (idx >= 0) this.parentElement.children.splice(idx, 1)
+        this.parentElement = null
+      },
+      getAttribute(name) { return attrs.has(name) ? attrs.get(name) : null },
+      setAttribute(name, value) { attrs.set(name, String(value)) },
+      removeAttribute(name) { attrs.delete(name) },
+    }
+    if (parent) parent.children.push(el)
+    return el
+  }
+  const body = makeEl('BODY')
+  const root = makeEl('DIV', ['kB3qhq_root'], body)
+  const scrollRegion = makeEl('DIV', ['kB3qhq_scrollRegion'], root)
+  const scrollArea = makeEl('DIV', ['kB3qhq_scrollArea'], scrollRegion)
+  const regionArea = makeEl('DIV', ['kB3qhq_regionArea'], scrollArea)
+  const document = {
+    body,
+    documentElement: { lang: 'en' },
+    querySelector(sel) { return sel.includes('_regionArea') ? regionArea : null },
+    createElement(tag) { return makeEl(tag.toUpperCase()) },
+  }
+  const window = {
+    __ModuleLoader__: { load(v) { definition = v } },
+    getComputedStyle(el) {
+      if (el === scrollArea) return { display: 'flex', overflowY: 'auto', gridTemplateRows: '' }
+      return { display: 'flex', overflowY: 'visible' }
+    },
+  }
+  const quiet = { warn() {}, log() {}, error() {} }
+  class FakeObserver {
+    observe() {}
+    disconnect() {}
+  }
+  vm.runInNewContext(source, { window, document, MutationObserver: FakeObserver, localStorage: undefined, navigator: undefined, console: quiet })
+  const mod = definition.factory((name) => {
+    if (name === 'react') return makeReact()
+    if (name === 'react-dom') return { createPortal: (c) => c }
+    throw new Error(`unexpected require: ${name}`)
+  })
+  const handle = mod.__test.attachPinnedHost({}, true, () => {})
+  assert.ok(handle)
+  assert.equal(handle.placed, true, 'a flex scroller needs no grid cell')
+  assert.equal(handle.host.parentElement, scrollArea)
+  assert.equal(handle.host.nextElementSibling, regionArea)
+  assert.equal(handle.host.style.gridColumn, undefined)
+  assert.equal(handle.host.style.gridRow, undefined)
+  assert.equal(scrollArea.style.gridTemplateRows, '')
+  handle.dispose()
 })
 
 function fakeRow(key) {
@@ -1189,22 +1473,27 @@ test('WorkspaceStatusHost re-keys WorkspaceStatus when standard hooks arrive asy
   assert.notEqual(first.props.key, second.props.key, 'changing hook presence must remount cleanly instead of violating Rules of Hooks')
 })
 
-test('computeGridTemplateRows preserves fluid row 4 instead of freezing pixels', () => {
+test('computeGridTemplateRows gives the rail host a full-height row of its own', () => {
   const { module } = loadClient()
   const { computeGridTemplateRows } = module.__test
-  // DSH 0.3 scrolling .scrollArea: row 4 stays max-content, row 3 uses minmax(2px, max-content).
+  // DSH 0.3/0.4 scrolling .scrollArea: row 3 takes the host's full content height, row 4 stays max-content.
   assert.equal(
     computeGridTemplateRows('8px 104px 2px 36px', true),
-    '8px max-content minmax(2px, max-content) max-content',
+    '8px max-content max-content max-content',
   )
   // DSH 0.2.2 non-scrolling grid: row 4 stays minmax(0, 1fr).
   assert.equal(
     computeGridTemplateRows('8px 104px 4px 520px', false),
-    '8px max-content minmax(4px, max-content) minmax(0, 1fr)',
+    '8px max-content max-content minmax(0, 1fr)',
   )
+  // A growable minmax() row collapsed to its 2px base when the scroller had no free
+  // space, which painted the rail over the Workspaces list; the override must not use it.
+  assert.ok(!computeGridTemplateRows('8px 104px 2px 36px', true).includes('minmax(2px'))
   // Already wide row 3 or non-4-track grids are left untouched.
   assert.equal(computeGridTemplateRows('8px 104px 120px 520px', true), null)
   assert.equal(computeGridTemplateRows('8px 104px', true), null)
+  assert.equal(computeGridTemplateRows('8px 104px 36px', true), null, '3-track grid is refused')
+  assert.equal(computeGridTemplateRows('8px 104px 2px 36px 12px', true), null, '5-track grid is refused')
 })
 
 test('isSidebarCollapsed uses wide prop and falls back to ancestor _collapsed class', () => {
@@ -1233,7 +1522,13 @@ test('attachPinnedHost handles cold-collapsed launch, expand re-layout, and clea
       classList: [...classes],
       parentElement: parent,
       children: [],
-      style: { gridTemplateRows: '' },
+      style: {
+        gridTemplateRows: '',
+        removeProperty(name) {
+          if (name === 'grid-column') delete this.gridColumn
+          else if (name === 'grid-row') delete this.gridRow
+        },
+      },
       get nextElementSibling() {
         if (!this.parentElement) return null
         const idx = this.parentElement.children.indexOf(this)
@@ -1307,7 +1602,7 @@ test('attachPinnedHost handles cold-collapsed launch, expand re-layout, and clea
   assert.equal(handle.host.getAttribute('data-scroll'), null)
   assert.equal(scrollArea.style.gridTemplateRows, '')
 
-  // Expand sidebar: host reveals, detects outer scroller, sets grid cell, preserves max-content row 4.
+  // Expand sidebar: host reveals, detects outer scroller, claims its own full-height row 3, keeps row 4 fluid.
   collapsedNow = false
   root.classList = ['kB3qhq_root']
   handle.sync(true)
@@ -1315,7 +1610,7 @@ test('attachPinnedHost handles cold-collapsed launch, expand re-layout, and clea
   assert.equal(handle.host.getAttribute('data-scroll'), 'outer')
   assert.equal(handle.host.style.gridColumn, '2')
   assert.equal(handle.host.style.gridRow, '3')
-  assert.equal(scrollArea.style.gridTemplateRows, '8px max-content minmax(2px, max-content) max-content')
+  assert.equal(scrollArea.style.gridTemplateRows, '8px max-content max-content max-content')
 
   // Collapse again: host hides cleanly.
   collapsedNow = true

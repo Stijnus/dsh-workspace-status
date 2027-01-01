@@ -151,9 +151,10 @@ layouts cap the section and let it scroll on its own.
 The pin set is the registry-global `pinnedSessionIds` feed, persisted by the Host
 in the profile workspace registry, so the same pins return after relaunch. Search
 is untouched: pinned conversations still appear in results, while the regular
-tree hides the lifted rows with generated `display:none` rules. The workspace
-header stays (so *New session* remains reachable), so an all-pinned workspace may
-read as an empty group under **Workspaces**.
+tree hides only the rows the Pinned section is showing right now with generated
+`display:none` rules. A collapsed Pinned section or a collapsed pinned group
+lifts nothing, and a workspace whose conversations are all pinned keeps its rows
+so it never reads as an empty group under **Workspaces**.
 
 ## Notifications
 
@@ -277,12 +278,15 @@ pins remain the shipped registry state.
   mark is a CSS rule targeting `[data-row-key="workspace:<id>"]::after`.
 - **Rails and Pinned** — one React portal renders **Waiting for you**, **Active
   now**, **Recently done** and **Pinned**, in that order, before the sidebar's
-  `_regionArea`, between the panel rows and the **Workspaces** header. It claims
-  the spacer grid row on the 0.2.2 layout and a MutationObserver restores it after
-  shell re-renders. Relative labels tick every 30 seconds while a rail is open.
-- **Pinned rows** — shown rows are hidden from the regular tree with generated
-  `[data-row-key="session:<id>"]{display:none!important}` rules; search-result
-  rows carry no `data-row-key`, so they stay visible. Unpin calls
+  `_regionArea`, between the panel rows and the **Workspaces** header. The host
+  takes its own `max-content` grid row above the region (row 3 of the 0.3/0.4
+  `.scrollArea` grid) so it never depends on free vertical space, and a
+  MutationObserver restores the insertion after shell re-renders. Relative labels
+  tick every 30 seconds while a rail is open.
+- **Pinned rows** — rows the Pinned section is showing are hidden from the regular
+  tree with generated `[data-row-key="session:<id>"]{display:none!important}`
+  rules unless hiding them would empty a workspace group; search-result rows carry
+  no `data-row-key`, so they stay visible. Unpin calls
   `ctx.workspaces.unpinSession(id)`, opening calls
   `ctx.uiWorkspace.openSession(id)`, and the pin set comes from the snapshot.
 - **Fork markers** — one generated rule for the indent and glyph, plus a `title`

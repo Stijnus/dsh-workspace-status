@@ -6,6 +6,32 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **The sidebar rail no longer paints over the Workspaces header and rows on
+  DeepSeek Harness 0.4.** The rail host (status bar, Waiting/Active/Recently
+  done rails and Pinned) sits in the `.scrollArea` grid row above
+  `_regionArea`. That row is now `max-content`, so it always takes the host's
+  full height: `minmax(<2px spacer>, max-content)` only grows when the
+  scroller has free vertical space, and in a populated sidebar (panel rows plus
+  the Workspaces region already fill the viewport) it stayed at 2px, the host
+  measured 0px and its content overflowed onto the list. An empty host keeps
+  the native 2px gutter through its own `min-height`.
+- **The rail host claims the sidebar grid cell only when its row patch is accepted.**
+  `place()` re-reads the shipped four-track `grid-template-rows` on every run
+  (releasing its own override first); when the template does not match (extra
+  track, wider spacer) the host stays out of the DOM, the earlier patch is rolled
+  back and the rail renders through the footer fallback with one console warning,
+  instead of a row-3 host whose content would overflow onto the Workspaces list.
+  A non-grid sidebar needs no cell: the host flows before the region.
+- **Pinned conversations no longer leave an empty Workspaces group.** The tree
+  lifts only the rows the Pinned section is actually showing, so a collapsed
+  Pinned section or a collapsed pinned workspace group lifts nothing, and a
+  workspace whose visible conversations are all pinned keeps its rows instead of
+  opening to an empty group. `pinnedShownIds` and `liftablePinnedIds` in the
+  client half compute the hide set from the pinned view state and the visible
+  tree rows.
+
 ## 0.5.1 — 2026-12-29
 
 ### Fixed
